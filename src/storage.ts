@@ -2,8 +2,8 @@ import { configSignature } from './config';
 
 export type ControlScheme = 'arrow' | 'direct';
 export type SpawnMode = 'reset' | 'keep';
-/** タッチ操作: 片手（タップ列＋フリック）／両手（左で列・右で向き）／ボタン（置き方22パターンのボタン） */
-export type TouchScheme = 'single' | 'twohand' | 'buttons';
+/** タッチ操作: 片手（タップ列＋フリック）／両手（左で列・右で向き）／ボタン（置き方22パターンのボタン）／スワイプ（右手で列・下スワイプで設置、左手で回転ボタン） */
+export type TouchScheme = 'single' | 'twohand' | 'buttons' | 'swipe';
 
 export interface Options {
   controlScheme: ControlScheme;
@@ -14,7 +14,7 @@ export interface Options {
   touchScheme: TouchScheme;
   /** フリック判定のしきい値（px） */
   flickThreshold: number;
-  /** 両手モードで1列動かすのに必要なスワイプ距離（px） */
+  /** 両手モード・スワイプ方式で1列動かすのに必要なスワイプ距離（px） */
   columnStep: number;
   /** 効果音の音量 0〜1 */
   sfxVolume: number;
