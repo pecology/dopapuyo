@@ -256,7 +256,7 @@ const pointer = new Pointer(
 );
 const twoHand = new TwoHand(canvas, handlers);
 const pad = new ButtonPad($('pad'), handlers);
-const swipe = new SwipeControl($('app'), $('rot-left'), $('rot-right'), handlers);
+const swipe = new SwipeControl($('app'), handlers);
 
 function goMenu(): void {
   mode = 'menu';
@@ -476,7 +476,8 @@ function renderHowto(): void {
     twohand:
       '<b>タッチ（両手）</b>　左半分を横にスワイプで列、右半分をフリックで子ぷよの向き。右を離すと設置、左を先に離すと取り消し（左は押したままでよい）',
     buttons: '<b>タッチ（ボタン）</b>　盤面の下のボタンで置き方を選び、離すと設置。ボタンの外までずらして離すと取り消し',
-    swipe: '<b>タッチ（スワイプ）</b>　画面の右半分で指を左右に動かして列、下にスワイプで設置。回転は左下の「左回転」「右回転」ボタン',
+    swipe:
+      '<b>タッチ（スワイプ）</b>　指を左右に動かして列、上か下にスワイプで設置。画面の左半分をタップで左回転、右半分をタップで右回転（列を決めている指を触れたままでもタップできる）',
   }[options.touchScheme];
   const common = `${touch}<br><kbd>Q</kbd> 1手戻す(+5秒)　<kbd>R</kbd> リトライ　<kbd>N</kbd> 新しいシード　<kbd>Esc</kbd> メニュー`;
   const key = options.controlScheme === 'arrow' ? arrow : direct;
@@ -495,7 +496,6 @@ function applyOptions(): void {
   $('pad').hidden = !pad.enabled;
   swipe.enabled = options.touchScheme === 'swipe';
   swipe.columnStep = options.columnStep;
-  $('swipebar').hidden = !swipe.enabled;
   document.body.classList.toggle('swipe-mode', swipe.enabled);
   sound.setVolume(options.sfxVolume);
   for (const b of $('opt-scheme').querySelectorAll<HTMLButtonElement>('.seg-btn')) {

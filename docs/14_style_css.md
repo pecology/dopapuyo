@@ -1126,104 +1126,18 @@ PC のときの見た目の調整。
 
 連鎖の演出中など、まだ置けないときはボタンを薄くする（押している最中のボタンは除く）。
 
-## スワイプ方式の帯
+## スワイプ方式
 
-**L733–748**
+**L733–738**
 
 ```css
 733 | 
 734 | /* ---------- スワイプ方式のタッチ操作 ---------- */
-735 | .swipebar {
-736 |   grid-area: pad;
-737 |   width: 100%;
-738 |   max-width: 460px;
-739 |   margin: 0 auto;
-740 |   padding: 6px 0 8px;
-741 |   display: grid;
-742 |   /* 左半分に回転ボタン2つ、右半分は案内（右半分は列と設置のスワイプに使う） */
-743 |   grid-template-columns: 1fr 1fr 2fr;
-744 |   gap: 6px;
-745 |   align-items: stretch;
-746 |   touch-action: none;
-747 | }
-748 | 
+735 | /* 画面のどこでスワイプしても、引っぱって再読み込みなどが起きないようにする（盤面の canvas には最初から同じ指定がある） */
+736 | .swipe-mode .hud {
+737 |   touch-action: none;
+738 | }
 ```
 
-`.swipebar` … スワイプ方式の帯。ボタン方式のボタンと同じ `pad` の領域に置く（どちらか一方しか表示しない）。
-- `grid-template-columns: 1fr 1fr 2fr` … 横を「1 : 1 : 2」に分ける。左半分に回転ボタン2つ、右半分に案内。右半分は列と設置のスワイプに使う手の場所。
-- `touch-action: none` … このあたりを触っても、スクロールや拡大をしない。
-
-**L749–768**
-
-```css
-749 | .rot-btn {
-750 |   height: 64px;
-751 |   display: flex;
-752 |   flex-direction: column;
-753 |   align-items: center;
-754 |   justify-content: center;
-755 |   gap: 2px;
-756 |   padding: 0;
-757 |   border: 1px solid var(--gold-dim);
-758 |   border-radius: 12px;
-759 |   background: rgba(30, 26, 54, 0.85);
-760 |   color: var(--text);
-761 |   font: inherit;
-762 |   font-size: 26px;
-763 |   line-height: 1;
-764 |   cursor: pointer;
-765 |   touch-action: none;
-766 |   -webkit-touch-callout: none;
-767 | }
-768 | 
-```
-
-`.rot-btn` … 回転ボタン。高さ64pxと大きめにして、左手の親指で押しやすくする。矢印の文字（↺ ↻）を大きく、その下に「左回転」「右回転」の小さな文字を縦に並べる。
-
-**L769–778**
-
-```css
-769 | .rot-btn small {
-770 |   font-size: 11px;
-771 |   font-weight: 700;
-772 | }
-773 | 
-774 | .rot-btn:active {
-775 |   border-color: var(--gold);
-776 |   background: rgba(214, 190, 140, 0.28);
-777 | }
-778 | 
-```
-
-- `.rot-btn small` … 「左回転」「右回転」の小さな文字。
-- `.rot-btn:active` … 押している間だけ金色にする。
-
-**L779–790**
-
-```css
-779 | .swipe-hint {
-780 |   margin: 0;
-781 |   display: grid;
-782 |   place-items: center;
-783 |   text-align: center;
-784 |   font-size: 12px;
-785 |   line-height: 1.5;
-786 |   color: var(--muted);
-787 |   border: 1px dashed var(--gold-dim);
-788 |   border-radius: 12px;
-789 | }
-790 | 
-```
-
-`.swipe-hint` … 右半分の案内。点線の枠（`dashed`）で、ボタンではないことが分かるようにする。
-
-**L791–794**
-
-```css
-791 | /* スワイプ方式のときは、上部の表示の上でスワイプしても引っぱって再読み込みなどが起きないようにする */
-792 | .swipe-mode .hud {
-793 |   touch-action: none;
-794 | }
-```
-
-スワイプ方式のときは、上部の表示（`.hud`）の上で下にスワイプしても、ページを引っぱって再読み込みなどが起きないようにする（盤面の canvas には最初から同じ指定がある）。
+スワイプ方式では画面のどこでもスワイプやタップを使うので、上部の表示（`.hud`）の上で上下にスワイプしても、ページを引っぱって再読み込みなどが起きないようにする（盤面の canvas には最初から同じ指定がある）。
+`.swipe-mode` は、スワイプ方式のときに `main.ts` が `body` に付けるクラス。

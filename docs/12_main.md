@@ -487,14 +487,14 @@
 256 | );
 257 | const twoHand = new TwoHand(canvas, handlers);
 258 | const pad = new ButtonPad($('pad'), handlers);
-259 | const swipe = new SwipeControl($('app'), $('rot-left'), $('rot-right'), handlers);
+259 | const swipe = new SwipeControl($('app'), handlers);
 260 | 
 ```
 
 キーボードとタッチの入力を作る。タッチには、列を求める関数と盤面外を判定する関数を renderer から渡す（`(x, y) => renderer.columnAt(x, y)` のように包んで渡す）。
 タッチは片手モード（`Pointer`）・両手モード（`TwoHand`）・ボタン方式（`ButtonPad`）・スワイプ方式（`SwipeControl`）の4つを作っておき、オプションで選んだものだけを有効にする（下の `applyOptions`）。
 - ボタン方式は盤面の下の `#pad` にボタンを並べる。
-- スワイプ方式は、画面全体（`#app`）の右半分で指の動きを見る。回転は `#rot-left` / `#rot-right` のボタン。
+- スワイプ方式は、画面全体（`#app`）で指の動きとタップを見る。
 
 **L261–269**
 
@@ -855,7 +855,7 @@ HTML 要素の `hidden` を true にすると非表示になる。メニュー�
 
 `setSeedMode(m)` … シードの選び方を切り替える。ランダムなら番号の入力欄を無効にし、番号指定なら入力欄にカーソルを移す。
 
-**L468–486**
+**L468–487**
 
 ```ts
 468 | function renderHowto(): void {
@@ -869,36 +869,36 @@ HTML 要素の `hidden` を true にすると非表示になる。メニュー�
 476 |     twohand:
 477 |       '<b>タッチ（両手）</b>　左半分を横にスワイプで列、右半分をフリックで子ぷよの向き。右を離すと設置、左を先に離すと取り消し（左は押したままでよい）',
 478 |     buttons: '<b>タッチ（ボタン）</b>　盤面の下のボタンで置き方を選び、離すと設置。ボタンの外までずらして離すと取り消し',
-479 |     swipe: '<b>タッチ（スワイプ）</b>　画面の右半分で指を左右に動かして列、下にスワイプで設置。回転は左下の「左回転」「右回転」ボタン',
-480 |   }[options.touchScheme];
-481 |   const common = `${touch}<br><kbd>Q</kbd> 1手戻す(+5秒)　<kbd>R</kbd> リトライ　<kbd>N</kbd> 新しいシード　<kbd>Esc</kbd> メニュー`;
-482 |   const key = options.controlScheme === 'arrow' ? arrow : direct;
-483 |   ui.howto.innerHTML = `${key}<br>${common}`;
-484 |   ui.keyhelp.innerHTML = `${key.replace('<b>キーボード</b>　', '')}<br><kbd>Q</kbd>/<kbd>BS</kbd> 1手戻す(+5秒)<br><kbd>R</kbd> リトライ　<kbd>N</kbd> 新シード<br><kbd>Esc</kbd> メニュー`;
-485 | }
-486 | 
+479 |     swipe:
+480 |       '<b>タッチ（スワイプ）</b>　指を左右に動かして列、上か下にスワイプで設置。画面の左半分をタップで左回転、右半分をタップで右回転（列を決めている指を触れたままでもタップできる）',
+481 |   }[options.touchScheme];
+482 |   const common = `${touch}<br><kbd>Q</kbd> 1手戻す(+5秒)　<kbd>R</kbd> リトライ　<kbd>N</kbd> 新しいシード　<kbd>Esc</kbd> メニュー`;
+483 |   const key = options.controlScheme === 'arrow' ? arrow : direct;
+484 |   ui.howto.innerHTML = `${key}<br>${common}`;
+485 |   ui.keyhelp.innerHTML = `${key.replace('<b>キーボード</b>　', '')}<br><kbd>Q</kbd>/<kbd>BS</kbd> 1手戻す(+5秒)<br><kbd>R</kbd> リトライ　<kbd>N</kbd> 新シード<br><kbd>Esc</kbd> メニュー`;
+486 | }
+487 | 
 ```
 
 `renderHowto()` … 遊び方の説明文を、今の操作方式に合わせて作る。メニュー画面用（`howto`）と、PCのプレイ画面右側用（`keyhelp`）の2か所。`<kbd>` はキーボードのキーを表す HTML の要素で、CSS でキーっぽい見た目にしている。
-- L473–480: タッチの説明は、片手・両手・ボタン・スワイプの4方式から選ぶ。`{ single: …, twohand: …, … }[options.touchScheme]` は、オブジェクトを作ってすぐに今の方式の名前で取り出す書き方。
+- L473–481: タッチの説明は、片手・両手・ボタン・スワイプの4方式から選ぶ。`{ single: …, twohand: …, … }[options.touchScheme]` は、オブジェクトを作ってすぐに今の方式の名前で取り出す書き方。
 
 ## オプションの反映 applyOptions
 
-**L487–526**
+**L488–526**
 
 ```ts
-487 | function applyOptions(): void {
-488 |   keyboard.scheme = options.controlScheme;
-489 |   pointer.threshold = options.flickThreshold;
-490 |   pointer.enabled = options.touchScheme === 'single';
-491 |   twoHand.enabled = options.touchScheme === 'twohand';
-492 |   twoHand.threshold = options.flickThreshold;
-493 |   twoHand.columnStep = options.columnStep;
-494 |   pad.enabled = options.touchScheme === 'buttons';
-495 |   $('pad').hidden = !pad.enabled;
-496 |   swipe.enabled = options.touchScheme === 'swipe';
-497 |   swipe.columnStep = options.columnStep;
-498 |   $('swipebar').hidden = !swipe.enabled;
+488 | function applyOptions(): void {
+489 |   keyboard.scheme = options.controlScheme;
+490 |   pointer.threshold = options.flickThreshold;
+491 |   pointer.enabled = options.touchScheme === 'single';
+492 |   twoHand.enabled = options.touchScheme === 'twohand';
+493 |   twoHand.threshold = options.flickThreshold;
+494 |   twoHand.columnStep = options.columnStep;
+495 |   pad.enabled = options.touchScheme === 'buttons';
+496 |   $('pad').hidden = !pad.enabled;
+497 |   swipe.enabled = options.touchScheme === 'swipe';
+498 |   swipe.columnStep = options.columnStep;
 499 |   document.body.classList.toggle('swipe-mode', swipe.enabled);
 500 |   sound.setVolume(options.sfxVolume);
 501 |   for (const b of $('opt-scheme').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
@@ -930,7 +930,7 @@ HTML 要素の `hidden` を true にすると非表示になる。メニュー�
 ```
 
 オプションが変わるたびに呼ぶ。
-- L488–500: 入力・音に設定を反映。タッチは片手（`pointer`）・両手（`twoHand`）・ボタン（`pad`）・スワイプ（`swipe`）のどれか1つだけを `enabled` にする。ボタン方式のときはボタン（`#pad`）を、スワイプ方式のときは回転ボタンの帯（`#swipebar`）を表示する。スワイプ方式のときは `body` に `swipe-mode` クラスを付ける（CSS で、上部の表示の上でスワイプしてもページが動かないようにする）。
+- L489–500: 入力・音に設定を反映。タッチは片手（`pointer`）・両手（`twoHand`）・ボタン（`pad`）・スワイプ（`swipe`）のどれか1つだけを `enabled` にする。ボタン方式のときはボタン（`#pad`）を表示する。スワイプ方式のときは `body` に `swipe-mode` クラスを付ける（CSS で、上部の表示の上でスワイプしてもページが動かないようにする）。
 - L501–512: 操作方式・次のペアの列・子ぷよの向き・タッチ操作のボタンの選択状態を更新。`querySelectorAll('.seg-btn')` でその中のボタンを全部取り、`data-value` 属性（HTML の `data-value="arrow"`。JavaScript からは `dataset.value`）と比べる。
 - L513–522: スライダーの位置と、横の数値表示を更新。「1列動かす距離」のスライダーは両手モードとスワイプ方式のときだけ表示する（`hidden`）。
 - L523–524: 説明文を作り直して、設定を保存。

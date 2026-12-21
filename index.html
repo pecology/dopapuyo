@@ -25,13 +25,6 @@
       <!-- ボタン方式のタッチ操作（置き方22パターン）。中身は input/pad.ts が作る -->
       <div class="pad" id="pad" hidden></div>
 
-      <!-- スワイプ方式のタッチ操作。左手で回転ボタン、右半分で列と設置（input/swipe.ts） -->
-      <div class="swipebar" id="swipebar" hidden>
-        <button type="button" class="rot-btn" id="rot-left" aria-label="左回転">↺<small>左回転</small></button>
-        <button type="button" class="rot-btn" id="rot-right" aria-label="右回転">↻<small>右回転</small></button>
-        <p class="swipe-hint">右半分で<br />← → 列<br />↓ スワイプで設置</p>
-      </div>
-
       <aside class="hud" id="hud">
         <div class="hud-brand">どぱぷよ</div>
         <div class="hud-time">
@@ -117,7 +110,7 @@
               <button type="button" class="seg-btn" data-value="single">片手（タップ＋フリック）</button>
               <button type="button" class="seg-btn" data-value="twohand">両手（左で列・右で向き）</button>
               <button type="button" class="seg-btn" data-value="buttons">ボタン（置き方を選ぶ）</button>
-              <button type="button" class="seg-btn" data-value="swipe">スワイプ（右手で列・下スワイプで設置）</button>
+              <button type="button" class="seg-btn" data-value="swipe">スワイプ（左右で列・上下で設置・タップで回転）</button>
             </div>
           </div>
           <div class="field-group" id="opt-step-group">

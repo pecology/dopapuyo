@@ -2,7 +2,7 @@ import { configSignature } from './config';
 
 export type ControlScheme = 'arrow' | 'direct';
 export type SpawnMode = 'reset' | 'keep';
-/** タッチ操作: 片手（タップ列＋フリック）／両手（左で列・右で向き）／ボタン（置き方22パターンのボタン）／スワイプ（右手で列・下スワイプで設置、左手で回転ボタン） */
+/** タッチ操作: 片手（タップ列＋フリック）／両手（左で列・右で向き）／ボタン（置き方22パターンのボタン）／スワイプ（左右で列・上下スワイプで設置・左右半分のタップで回転） */
 export type TouchScheme = 'single' | 'twohand' | 'buttons' | 'swipe';
 
 export interface Options {
