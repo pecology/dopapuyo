@@ -1031,7 +1031,7 @@ PC のときの見た目の調整。
 - `position: relative` … 中のぷよの絵を、ボタンを基準にした位置に置けるようにする。
 - `-webkit-touch-callout: none` … iPhone で長押ししたときのメニューを出さない。
 
-**L684–692**
+**L684–693**
 
 ```css
 684 | 
@@ -1040,128 +1040,130 @@ PC のときの見た目の調整。
 687 |   position: absolute;
 688 |   left: 50%;
 689 |   top: 50%;
-690 |   background: center / contain no-repeat;
-691 |   transform: translate(-50%, -50%);
-692 | }
+690 |   /* 絵の周りには光のにじむ余白があるので、その分だけ大きく敷く */
+691 |   background: center / 132% no-repeat;
+692 |   transform: translate(-50%, -50%);
+693 | }
 ```
 
 `.pad-gem` … ボタンの中のぷよ1個。画像（宝石の絵）は `pad.ts` が `backgroundImage` で入れる。
 - `position: absolute` と `left: 50%; top: 50%`、`transform: translate(-50%, -50%)` … ボタンのちょうど中央に置く（左上の角を中央に置いてから、自分の大きさの半分だけ戻す）。
 - `center / contain no-repeat` … 画像を中央に、はみ出さない大きさで、1回だけ描く。
 
-**L693–705**
+**L694–706**
 
 ```css
-693 | 
-694 | .pad-gem.axis {
-695 |   width: 22px;
-696 |   height: 22px;
-697 |   border-radius: 50%;
-698 |   /* 軸ぷよの目印 */
-699 |   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
-700 | }
-701 | 
-702 | .pad-gem.child {
-703 |   width: 16px;
-704 |   height: 16px;
-705 | }
+694 | 
+695 | .pad-gem.axis {
+696 |   width: 22px;
+697 |   height: 22px;
+698 |   border-radius: 50%;
+699 |   /* 軸ぷよの目印 */
+700 |   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+701 | }
+702 | 
+703 | .pad-gem.child {
+704 |   width: 16px;
+705 |   height: 16px;
+706 | }
 ```
 
 - 軸ぷよは22px。白い細い輪を付けて、どちらが軸かを分かるようにする（`box-shadow: 0 0 0 1.5px` はぼかさない影＝外側の線になる）。
 - 子ぷよは16px。軸ぷよより小さくして、区別しやすくする。
 
-**L706–718**
+**L707–719**
 
 ```css
-706 | 
-707 | .pad-btn.up .child {
-708 |   transform: translate(-50%, calc(-50% - 17px));
-709 | }
-710 | .pad-btn.down .child {
-711 |   transform: translate(-50%, calc(-50% + 17px));
-712 | }
-713 | .pad-btn.right .child {
-714 |   transform: translate(calc(-50% + 17px), -50%);
-715 | }
-716 | .pad-btn.left .child {
-717 |   transform: translate(calc(-50% - 17px), -50%);
-718 | }
+707 | 
+708 | .pad-btn.up .child {
+709 |   transform: translate(-50%, calc(-50% - 17px));
+710 | }
+711 | .pad-btn.down .child {
+712 |   transform: translate(-50%, calc(-50% + 17px));
+713 | }
+714 | .pad-btn.right .child {
+715 |   transform: translate(calc(-50% + 17px), -50%);
+716 | }
+717 | .pad-btn.left .child {
+718 |   transform: translate(calc(-50% - 17px), -50%);
+719 | }
 ```
 
 子ぷよを、向きに合わせて中央から17pxずらす。`calc(-50% - 17px)` は「中央に置くための -50% から、さらに17px」。
 軸ぷよはどのボタンでも中央なので、子ぷよがどちらにあるかだけを見れば向きが分かる。
 
-**L719–723**
+**L720–724**
 
 ```css
-719 | 
-720 | /* 同じ色のペアで、結果が他のボタンと同じになるもの */
-721 | .pad-btn.dup {
-722 |   opacity: 0.4;
-723 | }
+720 | 
+721 | /* 同じ色のペアで、結果が他のボタンと同じになるもの */
+722 | .pad-btn.dup {
+723 |   opacity: 0.4;
+724 | }
 ```
 
 同じ色のペアのとき、他のボタンと結果が同じになるボタン（子が下・子が左）を薄くする。
 
-**L724–728**
+**L725–729**
 
 ```css
-724 | 
-725 | .pad-btn.active {
-726 |   border-color: var(--gold);
-727 |   background: rgba(214, 190, 140, 0.28);
-728 | }
+725 | 
+726 | .pad-btn.active {
+727 |   border-color: var(--gold);
+728 |   background: rgba(214, 190, 140, 0.28);
+729 | }
 ```
 
 押している間のボタンを金色にする。
 
-**L729–732**
+**L730–733**
 
 ```css
-729 | 
-730 | .pad.disabled .pad-btn:not(.active) {
-731 |   opacity: 0.55;
-732 | }
+730 | 
+731 | .pad.disabled .pad-btn:not(.active) {
+732 |   opacity: 0.55;
+733 | }
 ```
 
 連鎖の演出中など、まだ置けないときはボタンを薄くする（押している最中のボタンは除く）。
 
 ## スワイプ方式
 
-**L733–738**
+**L734–739**
 
 ```css
-733 | 
-734 | /* ---------- スワイプ方式のタッチ操作 ---------- */
-735 | /* 画面のどこでスワイプしても、引っぱって再読み込みなどが起きないようにする（盤面の canvas には最初から同じ指定がある） */
-736 | .swipe-mode .hud {
-737 |   touch-action: none;
-738 | }
+734 | 
+735 | /* ---------- スワイプ方式のタッチ操作 ---------- */
+736 | /* 画面のどこでスワイプしても、引っぱって再読み込みなどが起きないようにする（盤面の canvas には最初から同じ指定がある） */
+737 | .swipe-mode .hud {
+738 |   touch-action: none;
+739 | }
 ```
 
 スワイプ方式では画面のどこでもスワイプやタップを使うので、上部の表示（`.hud`）の上で上下にスワイプしても、ページを引っぱって再読み込みなどが起きないようにする（盤面の canvas には最初から同じ指定がある）。
 `.swipe-mode` は、スワイプ方式のときに `main.ts` が `body` に付けるクラス。
+
 ## 連鎖中の早送りとタイム
 
-**L739–754**
+**L740–755**
 
 ```css
-739 | 
-740 | /* ---------- 連鎖中の早送り ---------- */
-741 | /* 形は「1手戻す」と同じ。押しやすいよう少し高くする */
-742 | .fast-btn {
-743 |   padding: 14px 2px;
-744 |   border-color: var(--gold);
-745 | }
-746 | 
-747 | .fast-btn[aria-pressed='true'] {
-748 |   background: rgba(214, 190, 140, 0.28);
-749 | }
-750 | 
-751 | /* 連鎖中はタイムが止まっていることを色で知らせる */
-752 | #time.frozen {
-753 |   color: #9fe8ff;
-754 | }
+740 | 
+741 | /* ---------- 連鎖中の早送り ---------- */
+742 | /* 形は「1手戻す」と同じ。押しやすいよう少し高くする */
+743 | .fast-btn {
+744 |   padding: 14px 2px;
+745 |   border-color: var(--gold);
+746 | }
+747 | 
+748 | .fast-btn[aria-pressed='true'] {
+749 |   background: rgba(214, 190, 140, 0.28);
+750 | }
+751 | 
+752 | /* 連鎖中はタイムが止まっていることを色で知らせる */
+753 | #time.frozen {
+754 |   color: #9fe8ff;
+755 | }
 ```
 
 - `.fast-btn` … 早送りボタン。「1手戻す」の見た目（`.undo-btn`）に重ねて使い、少し高くして押しやすくする。
@@ -1170,66 +1172,66 @@ PC のときの見た目の調整。
 
 ## 記録のグラフ
 
-**L755–811**
+**L756–812**
 
 ```css
-755 | 
-756 | /* ---------- 記録のグラフ ---------- */
-757 | .graph {
-758 |   display: flex;
-759 |   flex-direction: column;
-760 |   gap: 10px;
-761 | }
-762 | 
-763 | #rank-chart {
-764 |   display: block;
-765 |   width: 100%;
-766 |   height: clamp(190px, 34vh, 300px);
-767 |   cursor: crosshair;
-768 |   touch-action: pan-y;
-769 | }
-770 | 
-771 | .chart-text {
-772 |   margin: 0;
-773 |   font-size: 12.5px;
-774 |   line-height: 1.6;
-775 |   color: var(--muted);
-776 |   font-variant-numeric: tabular-nums;
-777 | }
-778 | 
-779 | #chart-detail {
-780 |   min-height: 3.2em;
-781 |   color: var(--text);
-782 | }
-783 | 
-784 | #rank-status:empty {
-785 |   display: none;
-786 | }
-787 | 
-788 | #rank-status.bad {
-789 |   color: var(--bad);
-790 | }
-791 | 
-792 | /* 凡例の印。色は render/history.ts と同じ */
-793 | .key {
-794 |   display: inline-block;
-795 |   vertical-align: middle;
-796 |   margin-right: 5px;
-797 | }
-798 | 
-799 | .key.dot {
-800 |   width: 8px;
-801 |   height: 8px;
-802 |   border-radius: 50%;
-803 |   background: #4f86f0;
-804 | }
-805 | 
-806 | .key.line {
-807 |   width: 16px;
-808 |   height: 2px;
-809 |   margin-left: 12px;
-810 |   background: #c98f1a;
-811 | }
+756 | 
+757 | /* ---------- 記録のグラフ ---------- */
+758 | .graph {
+759 |   display: flex;
+760 |   flex-direction: column;
+761 |   gap: 10px;
+762 | }
+763 | 
+764 | #rank-chart {
+765 |   display: block;
+766 |   width: 100%;
+767 |   height: clamp(190px, 34vh, 300px);
+768 |   cursor: crosshair;
+769 |   touch-action: pan-y;
+770 | }
+771 | 
+772 | .chart-text {
+773 |   margin: 0;
+774 |   font-size: 12.5px;
+775 |   line-height: 1.6;
+776 |   color: var(--muted);
+777 |   font-variant-numeric: tabular-nums;
+778 | }
+779 | 
+780 | #chart-detail {
+781 |   min-height: 3.2em;
+782 |   color: var(--text);
+783 | }
+784 | 
+785 | #rank-status:empty {
+786 |   display: none;
+787 | }
+788 | 
+789 | #rank-status.bad {
+790 |   color: var(--bad);
+791 | }
+792 | 
+793 | /* 凡例の印。色は render/history.ts と同じ */
+794 | .key {
+795 |   display: inline-block;
+796 |   vertical-align: middle;
+797 |   margin-right: 5px;
+798 | }
+799 | 
+800 | .key.dot {
+801 |   width: 8px;
+802 |   height: 8px;
+803 |   border-radius: 50%;
+804 |   background: #4f86f0;
+805 | }
+806 | 
+807 | .key.line {
+808 |   width: 16px;
+809 |   height: 2px;
+810 |   margin-left: 12px;
+811 |   background: #c98f1a;
+812 | }
 ```
 
 - `#rank-chart` … グラフを描く canvas。高さは画面の34%で、190〜300pxに収める。`touch-action: pan-y` で、グラフの上でも縦にスクロールできる。

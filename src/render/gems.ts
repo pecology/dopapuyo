@@ -3,7 +3,7 @@
  * 色数を増やしても破綻しないよう、6色目以降は既存の色を回転させて使う。
  */
 
-import { OVERHANG, crystalOutline, seeded } from './shapes';
+import { OVERHANG, crystalCore, crystalOutline, inset, seeded, type Point } from './shapes';
 
 export interface GemStyle {
   name: string;
@@ -28,201 +28,178 @@ export function gemStyle(color: number): GemStyle {
   return GEMS[color % GEMS.length];
 }
 
-const cache = new Map<string, HTMLCanvasElement>();
+/** つながった結晶の形の種類の数（つながり方ごと） */
+export const CRYSTAL_VARIANTS = 12;
+/** 覚えておく絵の上限。形の種類が多いので、古いものから捨てる */
+const CACHE_LIMIT = 200;
+const cache = new Map<string, Crystal>();
 
-/** 1マスぶんの宝石画像（size は実ピクセル） */
-export function gemSprite(color: number, size: number): HTMLCanvasElement {
-  const key = `${color}@${size}`;
+/** 結晶の周りににじむ光の幅（マス単位） */
+const GLOW = 0.1;
+
+export interface Crystal {
+  image: HTMLCanvasElement;
+  /** 絵の周りの余白（マス単位）。角がマスからはみ出すぶん */
+  margin: number;
+  /** 余白を除いた大きさ（マス単位） */
+  cols: number;
+  rows: number;
+}
+
+/**
+ * 同じ色でつながったかたまり1つぶんの結晶。1個だけのぷよも、小さな結晶として同じ描き方をする。
+ * 縁に斜めの面を1周つけ、その内側を、重心に1つだけ置いた中央の面へ向かう大きな面で割る。
+ * cells は左上を (0, 0) とするマスの並び、size は1マスの実ピクセル、variant は形の番号。
+ */
+export function crystalSprite(color: number, cells: Point[], variant: number, size: number): Crystal {
+  const key = `${color}/${variant}@${size}:${cells.map(String).sort().join(' ')}`;
   const hit = cache.get(key);
   if (hit) return hit;
 
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d')!;
+  const margin = OVERHANG + GLOW;
+  const cols = Math.max(...cells.map((c) => c[0])) + 1;
+  const rows = Math.max(...cells.map((c) => c[1])) + 1;
+  const image = document.createElement('canvas');
+  image.width = Math.ceil((cols + margin * 2) * size);
+  image.height = Math.ceil((rows + margin * 2) * size);
+  const g = image.getContext('2d')!;
   const st = gemStyle(color);
-  const cx = size / 2;
-  const cy = size / 2;
-  const r = size * 0.44;
+  const rand = seeded(variant * 977 + cells.length * 131 + color * 17 + 5);
+  const loops = crystalOutline(cells, rand);
+  // 中央の面の大きさ。かたまりが大きいほど大きい
+  const r = Math.min(0.32, 0.16 + 0.04 * cells.length);
+  const [cx, cy] = crystalCore(cells, r);
+  // 以降は1マスを 1 とした座標で描く
+  g.scale(size, size);
+  g.translate(margin + 0.5, margin + 0.5);
+  const px = Math.max(1 / size, 0.02);
+  const trace = (points: Point[]) => {
+    points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.closePath();
+  };
+  const shape = (paths: Point[][]) => {
+    g.beginPath();
+    paths.forEach(trace);
+  };
+  // a から b へ進む辺の、外側を向いた面の明るさ（-1〜1）。左上を向くほど明るい
+  const light = (a: Point, b: Point) => {
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    return (dx - dy) / (Math.hypot(dx, dy) || 1) / Math.SQRT2;
+  };
+  const facet = (points: Point[], lit: number, strength: number) => {
+    g.globalAlpha = Math.min(1, Math.abs(lit)) * strength;
+    g.fillStyle = lit > 0 ? '#ffffff' : st.dark;
+    shape([points]);
+    g.fill();
+    g.globalAlpha = 1;
+  };
+  const pairs = (points: Point[]) => points.map((a, i): [Point, Point] => [a, points[(i + 1) % points.length]]);
+  const inner = loops.map((points) => inset(points, 0.09));
 
-  // 本体: 左上から光が当たる球
-  const body = g.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
+  // 地の色。かたまり全体に1つの明暗をつけ、縁から同じ色の光をにじませる
+  const body = g.createLinearGradient(-0.5, -0.5, cols - 0.5, rows - 0.5);
   body.addColorStop(0, st.light);
-  body.addColorStop(0.45, st.mid);
+  body.addColorStop(0.22, st.mid);
+  body.addColorStop(0.6, st.mid);
   body.addColorStop(1, st.dark);
+  g.fillStyle = st.mid;
+  g.shadowColor = st.mid;
+  g.shadowBlur = GLOW * size;
+  shape(loops);
+  g.fill();
+  g.shadowBlur = 0;
+  g.globalAlpha = 0.8;
   g.fillStyle = body;
-  g.beginPath();
-  g.arc(cx, cy, r, 0, Math.PI * 2);
   g.fill();
-
-  // カット面: 中央のテーブル面と、そこから外周へ伸びる稜線
-  const n = st.facets;
-  const tr = r * 0.46;
-  const table: [number, number][] = [];
-  for (let i = 0; i < n; i++) {
-    const a = st.turn + (i / n) * Math.PI * 2;
-    table.push([cx + Math.cos(a) * tr, cy + Math.sin(a) * tr]);
-  }
-  // 稜線の間を交互に明暗で塗ってファセット感を出す
-  for (let i = 0; i < n; i++) {
-    const [x1, y1] = table[i];
-    const [x2, y2] = table[(i + 1) % n];
-    const a1 = st.turn + (i / n) * Math.PI * 2;
-    const a2 = st.turn + ((i + 1) / n) * Math.PI * 2;
-    g.beginPath();
-    g.moveTo(x1, y1);
-    g.lineTo(cx + Math.cos(a1) * r * 0.97, cy + Math.sin(a1) * r * 0.97);
-    g.arc(cx, cy, r * 0.97, a1, a2);
-    g.lineTo(x2, y2);
-    g.closePath();
-    const lightSide = Math.cos((a1 + a2) / 2 + Math.PI * 0.75); // 左上ほど明るい
-    g.fillStyle = lightSide > 0 ? `rgba(255,255,255,${0.1 * lightSide})` : `rgba(0,0,0,${-0.22 * lightSide})`;
-    g.fill();
-  }
-  // テーブル面
-  const tableGrad = g.createLinearGradient(cx - tr, cy - tr, cx + tr, cy + tr);
-  tableGrad.addColorStop(0, 'rgba(255,255,255,0.55)');
-  tableGrad.addColorStop(1, 'rgba(255,255,255,0.08)');
-  g.fillStyle = tableGrad;
-  g.beginPath();
-  table.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
-  g.closePath();
-  g.fill();
-  g.strokeStyle = 'rgba(255,255,255,0.45)';
-  g.lineWidth = Math.max(1, size * 0.02);
-  g.stroke();
-  // 稜線
-  g.strokeStyle = 'rgba(255,255,255,0.18)';
-  for (let i = 0; i < n; i++) {
-    const a = st.turn + (i / n) * Math.PI * 2;
-    g.beginPath();
-    g.moveTo(table[i][0], table[i][1]);
-    g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-    g.stroke();
-  }
-
-  // 縁取り
-  g.strokeStyle = st.dark;
-  g.lineWidth = Math.max(1, size * 0.035);
-  g.beginPath();
-  g.arc(cx, cy, r, 0, Math.PI * 2);
-  g.stroke();
-
-  // 鏡面ハイライト
-  const hl = g.createRadialGradient(cx - r * 0.42, cy - r * 0.5, 0, cx - r * 0.42, cy - r * 0.5, r * 0.38);
-  hl.addColorStop(0, 'rgba(255,255,255,0.95)');
-  hl.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = hl;
-  g.beginPath();
-  g.ellipse(cx - r * 0.42, cy - r * 0.5, r * 0.36, r * 0.24, -0.6, 0, Math.PI * 2);
-  g.fill();
-
-  cache.set(key, c);
-  return c;
-}
-
-/** 結晶の形の種類の数（向きの組み合わせごと） */
-export const CRYSTAL_VARIANTS = 12;
-/** 結晶の絵は、角がはみ出せるようマスより大きく作る（マスの幅に対する倍率） */
-export const CRYSTAL_SCALE = 1 + OVERHANG * 2 + 0.04;
-/** 覚えておく結晶の絵の上限。形の種類が多いので、古いものから捨てる */
-const CRYSTAL_CACHE = 400;
-const crystals = new Map<string, HTMLCanvasElement>();
-
-/**
- * つながった宝石の1マスぶん。丸い宝石が固まって、いびつな結晶になった姿。
- * variant で形が変わる。絵は CRYSTAL_SCALE 倍の大きさで、中央がマスにあたる。
- */
-export function crystalSprite(color: number, mask: number, variant: number, size: number): HTMLCanvasElement {
-  const key = `${color}/${mask}/${variant}@${size}`;
-  const hit = crystals.get(key);
-  if (hit) return hit;
-
-  const c = document.createElement('canvas');
-  c.width = c.height = Math.ceil(size * CRYSTAL_SCALE);
-  const g = c.getContext('2d')!;
-  const st = gemStyle(color);
-  const rand = seeded(variant * 977 + mask * 131 + color * 17 + 1);
-  const { points, seam } = crystalOutline(mask, rand);
-  // 以降はマスの中心が原点、1マスが size の座標で描く
-  g.translate(c.width / 2, c.height / 2);
-  const pts = points.map(([x, y]) => ({ x: x * size, y: y * size }));
-  g.lineJoin = 'miter';
-
-  g.fillStyle = st.mid;
-  g.beginPath();
-  pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
-  g.closePath();
-  g.fill();
-  // 中心から外へ向かうカット面。左上ほど明るく、面ごとに明るさをばらつかせて粗い割れ口に見せる
-  const mx = (rand() - 0.5) * size * 0.12;
-  const my = (rand() - 0.5) * size * 0.12;
-  pts.forEach((p, i) => {
-    const q = pts[(i + 1) % pts.length];
-    const a = Math.atan2((p.y + q.y) / 2 - my, (p.x + q.x) / 2 - mx);
-    const lit = Math.max(-1, Math.min(1, Math.cos(a + Math.PI * 0.75) + (rand() - 0.5) * 0.9));
-    g.globalAlpha = lit > 0 ? 0.12 + 0.68 * lit : -0.68 * lit;
-    g.fillStyle = lit > 0 ? st.light : st.dark;
-    g.beginPath();
-    g.moveTo(mx, my);
-    g.lineTo(p.x, p.y);
-    g.lineTo(q.x, q.y);
-    g.closePath();
-    g.fill();
-  });
   g.globalAlpha = 1;
-  // 稜線
-  g.strokeStyle = 'rgba(255,255,255,0.3)';
-  g.lineWidth = Math.max(1, size * 0.018);
-  g.beginPath();
-  for (const p of pts) {
-    g.moveTo(mx, my);
-    g.lineTo(p.x, p.y);
+
+  // 中: 縁の内側の角から中央へ向かう大きな面
+  g.save();
+  shape(inner);
+  g.clip();
+  const sides = inner
+    .flatMap(pairs)
+    .map(([a, b]) => ({ a, b, far: Math.hypot((a[0] + b[0]) / 2 - cx, (a[1] + b[1]) / 2 - cy) }))
+    .sort((p, q) => q.far - p.far);
+  // 縁とは明るさを逆にして、くり抜いたような奥行きを出す。隣の面との差をつけて、面をくっきり見せる
+  for (const { a, b } of sides) facet([[cx, cy], a, b], -0.55 * light(a, b) + (rand() - 0.6) * 0.75, 0.62);
+  // 奥で光っているような明るさ
+  const reach = 0.35 + 0.12 * cells.length;
+  const deep = g.createRadialGradient(cx, cy, 0, cx, cy, reach);
+  deep.addColorStop(0, st.light);
+  deep.addColorStop(1, 'rgba(255,255,255,0)');
+  g.globalAlpha = 0.4;
+  g.fillStyle = deep;
+  g.fillRect(-1, -1, cols + 1, rows + 1);
+  // 斜めに走る光の帯。太いものと細いものを並べる
+  g.globalAlpha = 0.14;
+  g.fillStyle = '#ffffff';
+  const slide = cx + cy - 0.42 + (rand() - 0.5) * 0.1;
+  for (const [at, width] of [
+    [slide, 0.2],
+    [slide + 0.28, 0.06],
+  ]) {
+    const far = cols + rows;
+    shape([[[at + far, -far], [at + width + far, -far], [at + width - far, far], [at - far, far]]]); // prettier-ignore
+    g.fill();
   }
+  g.restore();
+
+  // 縁: 外形と内側の形の間を、辺ごとの斜めの面で埋める。左上は光り、右下は沈む
+  loops.forEach((points, k) =>
+    pairs(points).forEach(([a, b], i) => {
+      facet([a, b, inner[k][(i + 1) % points.length], inner[k][i]], light(a, b), 0.85);
+    }),
+  );
+  g.strokeStyle = 'rgba(255,255,255,0.4)';
+  g.lineWidth = px * 0.7;
+  shape(inner);
+  loops.forEach((points, k) =>
+    points.forEach(([x, y], i) => {
+      g.moveTo(x, y);
+      g.lineTo(...inner[k][i]);
+    }),
+  );
   g.stroke();
 
-  // 中央の面は丸い宝石と同じ角数（形がいびつでも色を見分けられるように）
-  const table = Array.from({ length: st.facets }, (_, i) => {
-    const a = st.turn + (i / st.facets) * Math.PI * 2;
-    const r = size * (0.2 + (rand() - 0.5) * 0.04);
-    return { x: Math.cos(a) * r, y: Math.sin(a) * r };
-  });
-  g.beginPath();
-  table.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
-  g.closePath();
+  // 中央の面。角の数は色ごとに決まっていて、色を形でも見分けられる
+  const table = (scale: number) =>
+    Array.from({ length: st.facets }, (_, i): Point => {
+      const a = st.turn + (i / st.facets) * Math.PI * 2;
+      return [cx + Math.cos(a) * r * scale, cy + Math.sin(a) * r * scale];
+    });
+  const [rim, top] = [table(1), table(0.68)];
+  shape([rim]);
   g.fillStyle = st.mid;
   g.fill();
-  const tr = size * 0.2;
-  const shine = g.createLinearGradient(-tr, -tr, tr, tr);
-  shine.addColorStop(0, 'rgba(255,255,255,0.72)');
-  shine.addColorStop(1, 'rgba(255,255,255,0.08)');
+  pairs(rim).forEach(([a, b], i) => facet([a, b, top[(i + 1) % top.length], top[i]], light(a, b), 0.8));
+  const shine = g.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+  shine.addColorStop(0, 'rgba(255,255,255,0.95)');
+  shine.addColorStop(0.5, 'rgba(255,255,255,0.35)');
+  shine.addColorStop(1, 'rgba(255,255,255,0.1)');
+  shape([top]);
   g.fillStyle = shine;
   g.fill();
-  g.strokeStyle = 'rgba(255,255,255,0.6)';
+  g.strokeStyle = 'rgba(255,255,255,0.75)';
+  g.lineWidth = px * 0.8;
+  shape([rim]);
   g.stroke();
 
-  // 縁取りは外側だけ。暗い縁の内側に、左上を向いた辺だけ細い光を入れて刃のように見せる
-  pts.forEach((p, i) => {
-    if (seam[i]) return;
-    const q = pts[(i + 1) % pts.length];
-    g.strokeStyle = st.dark;
-    g.lineWidth = Math.max(1, size * 0.035);
-    g.beginPath();
-    g.moveTo(p.x, p.y);
-    g.lineTo(q.x, q.y);
-    g.stroke();
-    if (q.y - p.y - (q.x - p.x) >= 0) return;
-    g.strokeStyle = 'rgba(255,255,255,0.75)';
-    g.lineWidth = Math.max(1, size * 0.016);
-    g.beginPath();
-    g.moveTo(p.x * 0.94, p.y * 0.94);
-    g.lineTo(q.x * 0.94, q.y * 0.94);
-    g.stroke();
-  });
+  // 縁取り
+  g.lineJoin = 'miter';
+  g.strokeStyle = st.dark;
+  g.lineWidth = px * 1.4;
+  shape(loops);
+  g.stroke();
 
-  if (crystals.size >= CRYSTAL_CACHE) crystals.delete(crystals.keys().next().value!);
-  crystals.set(key, c);
-  return c;
+  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  const crystal = { image, margin, cols, rows };
+  cache.set(key, crystal);
+  return crystal;
 }
+
+/** 1個だけのぷよの絵。どこに出ても同じ形にする */
+export const gemSprite = (color: number, size: number): Crystal => crystalSprite(color, [[0, 0]], 0, size);
 
 /** 4方向のきらめき（スパークル） */
 export function drawSparkle(g: CanvasRenderingContext2D, x: number, y: number, size: number, alpha: number): void {
@@ -244,5 +221,4 @@ export function drawSparkle(g: CanvasRenderingContext2D, x: number, y: number, s
 
 export function clearGemCache(): void {
   cache.clear();
-  crystals.clear();
 }

@@ -356,6 +356,7 @@ function fuse(land: number, now: number): void {
   if (!anim) return;
   const steps = anim.turn.chain.steps;
   const moves = land ? steps[land - 1].falls : anim.turn.placeMoves;
+  if (land) renderer.onLand(moves);
   // このあとすぐ消えるかたまりは、消える演出にまかせる
   const popping = new Set(steps[land]?.cleared.map((c) => `${c.x},${c.y}`));
   const groups = findFusions(anim.frames[land], moves, land === 0).filter(

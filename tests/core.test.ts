@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LINK_DOWN, LINK_RIGHT, LINK_UP, findFusions, linkMask } from '../src/core/bonds';
+import { bondKey, findFusions, splitGroups } from '../src/core/bonds';
 import { resolveChain } from '../src/core/chain';
 import { advanceClock } from '../src/core/clock';
 import { Field, clampPlacement } from '../src/core/field';
@@ -9,7 +9,7 @@ import { generateTsumo } from '../src/core/tsumo';
 import { CONFIG } from '../src/config';
 import { parseBackup, parseLegacy, parseRun } from '../src/records';
 import { bestSteps, timeTicks } from '../src/render/history';
-import { OVERHANG, crystalOutline, seeded, shatter, type Point } from '../src/render/shapes';
+import { OVERHANG, crystalCore, crystalOutline, inset, seeded, shatter, type Point } from '../src/render/shapes';
 
 describe('scoring', () => {
   it('bonus tables follow the esports (Tsu) rules', () => {
@@ -270,21 +270,22 @@ describe('clock', () => {
 });
 
 describe('bonds', () => {
-  it('links same-colored neighbors but not the hidden 13th row', () => {
-    const f = Field.fromRows(['1.....', '00....']);
-    expect(linkMask(f, 0, 0)).toBe(LINK_RIGHT);
+  it('splits the field into groups without the hidden 13th row', () => {
+    const f = Field.fromRows(['01....', '00....']);
     f.cols[2] = Array(13).fill(3);
-    expect(linkMask(f, 2, 11)).toBe(LINK_DOWN);
-    expect(linkMask(f, 2, 0)).toBe(LINK_UP);
-    expect(linkMask(f, 2, 12)).toBe(0);
+    const sizes = () => splitGroups(f).map((g) => [g.color, g.cells.length]);
+    expect(sizes()).toEqual([[0, 3], [1, 1], [3, 12]]); // prettier-ignore
+    // まだ噛み合っていないつながりは切り離す
+    const cut = new Set([bondKey({ x: 1, y: 0 }, { x: 0, y: 0 })]);
+    expect(splitGroups(f, undefined, cut).filter((g) => g.color === 0).map((g) => g.cells.length)).toEqual([2, 1]); // prettier-ignore
   });
 
-  it('finds the new bond and spreads over the whole group', () => {
+  it('finds the new bond and the whole group around it', () => {
     const f = Field.fromRows(['000...']);
     const groups = findFusions(f, [{ x: 2, color: 0, fromY: 5, toY: 0 } as never], true);
     expect(groups).toHaveLength(1);
     expect(groups[0].bonds).toEqual([{ x: 2, y: 0, px: 1, py: 0 }]);
-    expect(groups[0].cells.find((c) => c.x === 0)?.dist).toBe(1);
+    expect(groups[0].cells).toHaveLength(3);
   });
 
   it('ignores neighbors that fell together in a chain', () => {
@@ -345,20 +346,61 @@ describe('crystal and glass shapes', () => {
   const area = (ps: Point[]) =>
     ps.reduce((sum, [x, y], i) => sum + x * ps[(i + 1) % ps.length][1] - ps[(i + 1) % ps.length][0] * y, 0) / 2;
 
-  it('makes a different crystal each time, never reaching past the overhang', () => {
-    const shapes = new Set<string>();
-    for (let mask = 1; mask < 16; mask++) {
+  it('wraps the whole group in one uneven outline', () => {
+    const groups: Point[][] = [
+      [[0, 0]],
+      [[0, 0], [1, 0]],
+      [[0, 0], [0, 1], [1, 1]],
+      [[0, 0], [1, 0], [0, 1], [1, 1]],
+    ]; // prettier-ignore
+    for (const cells of groups) {
+      const shapes = new Set<string>();
       for (let seed = 0; seed < 50; seed++) {
-        const { points, seam } = crystalOutline(mask, seeded(seed));
-        shapes.add(JSON.stringify(points));
-        expect(Math.max(...points.flat().map(Math.abs))).toBeLessThanOrEqual(0.5 + OVERHANG);
-        expect(area(points)).toBeGreaterThan(0.3);
-        // つながっている向きの数だけ継ぎ目がある
-        expect(seam.filter(Boolean).length).toBe(mask.toString(2).replace(/0/g, '').length);
+        const loops = crystalOutline(cells, seeded(seed));
+        expect(loops).toHaveLength(1);
+        shapes.add(JSON.stringify(loops));
+        for (const [x, y] of loops[0]) {
+          const out = Math.min(...cells.map((c) => Math.max(Math.abs(x - c[0]), Math.abs(y - c[1]))));
+          expect(out).toBeLessThanOrEqual(0.5 + OVERHANG + 1e-9);
+        }
+        expect(area(loops[0]) / cells.length).toBeGreaterThan(0.62);
+        expect(area(loops[0]) / cells.length).toBeLessThan(1);
       }
+      expect(shapes.size).toBe(50);
     }
-    expect(shapes.size).toBe(15 * 50);
-    expect(crystalOutline(5, seeded(1))).toEqual(crystalOutline(5, seeded(1)));
+  });
+
+  it('cuts straight into the inner corner of an L', () => {
+    const L: Point[] = [[0, 0], [0, 1], [1, 1]]; // prettier-ignore
+    for (let seed = 0; seed < 50; seed++) {
+      const [points] = crystalOutline(L, seeded(seed));
+      // くぼみの角は必ず同じ1点で、空いているマスの中には何も突き出さない
+      expect(points.some(([x, y]) => Math.abs(x - 0.45) < 1e-9 && Math.abs(y - 0.55) < 1e-9)).toBe(true);
+      expect(points.some(([x, y]) => x > 0.5 && y < 0.5)).toBe(false);
+      // 縁の内側の形も、つぶれたり裏返ったりしない
+      const inner = inset(points, 0.11);
+      expect(area(inner)).toBeGreaterThan(area(points) * 0.5);
+      expect(area(inner)).toBeLessThan(area(points));
+    }
+  });
+
+  it('keeps holes and corner-only contacts separate', () => {
+    const ring: Point[] = [[0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [0, 2], [1, 2], [2, 2]]; // prettier-ignore
+    expect(crystalOutline(ring, seeded(1)).map((l) => Math.sign(area(l))).sort()).toEqual([-1, 1]); // prettier-ignore
+    // 角だけで接する2マスを含む形も、1本の外周でたどれる
+    const bent: Point[] = [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [0, 2], [1, 2]]; // prettier-ignore
+    expect(crystalOutline(bent, seeded(1))).toHaveLength(1);
+  });
+
+  it('puts the core at the centroid, or on the nearest cell when that is outside', () => {
+    expect(crystalCore([[0, 0], [1, 0]])).toEqual([0.5, 0]); // prettier-ignore
+    expect(crystalCore([[0, 0], [1, 0], [2, 0]])).toEqual([1, 0]); // prettier-ignore
+    const cup: Point[] = [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2], [2, 1], [2, 0]]; // prettier-ignore
+    const [cupX, cupY] = crystalCore(cup, 0.25);
+    expect(cup.some((c) => Math.abs(c[0] - cupX) <= 0.5 && Math.abs(c[1] - cupY) <= 0.25 + 1e-9)).toBe(true);
+    // L字では、中央の面がくぼみに入らない所まで寄せる
+    const [x, y] = crystalCore([[0, 0], [0, 1], [1, 1]], 0.28); // prettier-ignore
+    expect(x + 0.28 <= 0.5 + 1e-9 || y - 0.28 >= 0.5 - 1e-9).toBe(true);
   });
 
   it('breaks a gem into pieces that add up to the whole', () => {

@@ -640,226 +640,228 @@
 
 ## 同じ色が噛み合ったとき fuse
 
-**L355–370**
+**L355–371**
 
 ```ts
 355 | function fuse(land: number, now: number): void {
 356 |   if (!anim) return;
 357 |   const steps = anim.turn.chain.steps;
 358 |   const moves = land ? steps[land - 1].falls : anim.turn.placeMoves;
-359 |   // このあとすぐ消えるかたまりは、消える演出にまかせる
-360 |   const popping = new Set(steps[land]?.cleared.map((c) => `${c.x},${c.y}`));
-361 |   const groups = findFusions(anim.frames[land], moves, land === 0).filter(
-362 |     ({ cells }) => !popping.has(`${cells[0].x},${cells[0].y}`),
-363 |   );
-364 |   groups.forEach((group, i) => {
-365 |     renderer.onFuse(group, now);
-366 |     // 2つ以上のかたまりが同時にできたら「ガキンガキン」と少しずらす。噛み合う瞬間に合わせて鳴らす
-367 |     if (i < 3) sound.fuse(group.cells.length, 0.03 + i * 0.07);
-368 |   });
-369 | }
-370 | 
+359 |   if (land) renderer.onLand(moves);
+360 |   // このあとすぐ消えるかたまりは、消える演出にまかせる
+361 |   const popping = new Set(steps[land]?.cleared.map((c) => `${c.x},${c.y}`));
+362 |   const groups = findFusions(anim.frames[land], moves, land === 0).filter(
+363 |     ({ cells }) => !popping.has(`${cells[0].x},${cells[0].y}`),
+364 |   );
+365 |   groups.forEach((group, i) => {
+366 |     renderer.onFuse(group, now);
+367 |     // 2つ以上のかたまりが同時にできたら「ガキンガキン」と少しずらす。噛み合う瞬間に合わせて鳴らす
+368 |     if (i < 3) sound.fuse(group.cells.length, 0.03 + i * 0.07);
+369 |   });
+370 | }
+371 | 
 ```
 
 新しくつながったかたまりを探し（`core/bonds.ts` の `findFusions`）、結晶になる演出と「ガキン」の音を出す。
-- L360: 着地してすぐ消えるかたまりは、消える演出にまかせて何もしない。
-- L367: 同時に2つ以上できたら、音を0.07秒ずつずらして「ガキンガキン」と鳴らす。最初の0.03秒は、絵が噛み合う瞬間に合わせるため。
+- L359: 連鎖で落ちたかたまりの形を、落ちた先でも同じにする。
+- L361: 着地してすぐ消えるかたまりは、消える演出にまかせて何もしない。
+- L368: 同時に2つ以上できたら、音を0.07秒ずつずらして「ガキンガキン」と鳴らす。最初の0.03秒は、絵が噛み合う瞬間に合わせるため。
 
 ## 毎フレーム: 終了の処理 processEnd
 
-**L371–386**
+**L372–387**
 
 ```ts
-371 | function processEnd(now: number): void {
-372 |   if (!game || endAt === null || endHandled || now < endAt) return;
-373 |   endHandled = true;
-374 |   const elapsed = endAt - startAt - frozenMs + penaltyMs;
-375 |   if (game.finished === 'cleared') {
-376 |     sound.clear();
-377 |     renderer.banner('CLEAR!', now, 1100);
-378 |     const rec: RunRecord = {
-379 |       timeMs: Math.round(elapsed),
-380 |       seed: game.seed,
-381 |       maxChain: game.maxChain,
-382 |       moves: game.moves,
-383 |       undos: game.undos,
-384 |       date: new Date().toISOString(),
-385 |       controlScheme: options.controlScheme,
-386 |     };
+372 | function processEnd(now: number): void {
+373 |   if (!game || endAt === null || endHandled || now < endAt) return;
+374 |   endHandled = true;
+375 |   const elapsed = endAt - startAt - frozenMs + penaltyMs;
+376 |   if (game.finished === 'cleared') {
+377 |     sound.clear();
+378 |     renderer.banner('CLEAR!', now, 1100);
+379 |     const rec: RunRecord = {
+380 |       timeMs: Math.round(elapsed),
+381 |       seed: game.seed,
+382 |       maxChain: game.maxChain,
+383 |       moves: game.moves,
+384 |       undos: game.undos,
+385 |       date: new Date().toISOString(),
+386 |       controlScheme: options.controlScheme,
+387 |     };
 ```
 
 終了時刻を過ぎたら一度だけ実行する。
-- L372: ゲームがない、終わる予定がない、処理済み、まだ時刻前、のどれかなら何もしない。
-- L374: **最終タイム** ＝ 終了時刻 − 開始時刻 − 連鎖で止めた時間 ＋ ペナルティ。
-- L376–377: クリアの音と「CLEAR!」表示。
-- L378: 保存する記録を作る。
+- L373: ゲームがない、終わる予定がない、処理済み、まだ時刻前、のどれかなら何もしない。
+- L375: **最終タイム** ＝ 終了時刻 − 開始時刻 − 連鎖で止めた時間 ＋ ペナルティ。
+- L377–378: クリアの音と「CLEAR!」表示。
+- L379: 保存する記録を作る。
 
-**L387–404**
+**L388–405**
 
 ```ts
-387 |     const g = game;
-388 |     // 保存が終わらなくても結果は出す
-389 |     const saved = Promise.race([submitRecord(target, rec), wait(3000).then(() => null)]).catch(() => null);
-390 |     void Promise.all([saved, wait(750)]).then(([res]) => {
-391 |       if (game !== g || !g.finished) return;
-392 |       showResult('cleared', elapsed, res);
-393 |     });
-394 |   } else {
-395 |     sound.dead();
-396 |     renderer.banner('窒息…', now, 1100);
-397 |     const g = game;
-398 |     window.setTimeout(() => {
-399 |       if (game !== g || !g.finished) return;
-400 |       showResult('dead', elapsed, null);
-401 |     }, 750);
-402 |   }
-403 | }
-404 | 
+388 |     const g = game;
+389 |     // 保存が終わらなくても結果は出す
+390 |     const saved = Promise.race([submitRecord(target, rec), wait(3000).then(() => null)]).catch(() => null);
+391 |     void Promise.all([saved, wait(750)]).then(([res]) => {
+392 |       if (game !== g || !g.finished) return;
+393 |       showResult('cleared', elapsed, res);
+394 |     });
+395 |   } else {
+396 |     sound.dead();
+397 |     renderer.banner('窒息…', now, 1100);
+398 |     const g = game;
+399 |     window.setTimeout(() => {
+400 |       if (game !== g || !g.finished) return;
+401 |       showResult('dead', elapsed, null);
+402 |     }, 750);
+403 |   }
+404 | }
+405 | 
 ```
 
-- L389: 記録を保存する。3秒待っても終わらなければ、あきらめて結果を出す。
-- L390: 保存と0.75秒の両方が終わったら結果画面を出す（「CLEAR!」の演出を見せるため）。
-  - L391: その0.75秒の間にリトライなどで別のゲームになっていたり、1手戻して終了状態が解除されていたりしたら、結果画面は出さない。`g` に今のゲームを控えておき、比べている。
-- L394–402: 窒息した場合。記録は残さず、結果画面だけ出す。
+- L390: 記録を保存する。3秒待っても終わらなければ、あきらめて結果を出す。
+- L391: 保存と0.75秒の両方が終わったら結果画面を出す（「CLEAR!」の演出を見せるため）。
+  - L392: その0.75秒の間にリトライなどで別のゲームになっていたり、1手戻して終了状態が解除されていたりしたら、結果画面は出さない。`g` に今のゲームを控えておき、比べている。
+- L395–403: 窒息した場合。記録は残さず、結果画面だけ出す。
 
 ## 毎フレーム: 画面上部の表示 updateHud
 
-**L405–418**
+**L406–419**
 
 ```ts
-405 | function updateHud(now: number, dt: number): void {
-406 |   const chaining = isChaining();
-407 |   const until = endAt ?? (chaining && anim ? anim.clock.at : now);
-408 |   const elapsed = mode === 'menu' ? 0 : until - startAt - frozenMs + penaltyMs;
-409 |   ui.time.textContent = formatTime(game ? elapsed : 0);
-410 |   ui.time.classList.toggle('frozen', chaining);
-411 |   const real = revealedScore;
-412 |   shownScore += (real - shownScore) * Math.min(1, dt / 70);
-413 |   if (Math.abs(real - shownScore) < 1) shownScore = real;
-414 |   ui.score.textContent = fmt(Math.round(shownScore));
-415 |   ui.bar.style.width = `${Math.min(100, (shownScore / target) * 100)}%`;
-416 |   ui.maxchain.textContent = `${revealedMaxChain}連鎖`;
-417 |   ui.moves.textContent = String(game?.moves ?? 0);
-418 | 
+406 | function updateHud(now: number, dt: number): void {
+407 |   const chaining = isChaining();
+408 |   const until = endAt ?? (chaining && anim ? anim.clock.at : now);
+409 |   const elapsed = mode === 'menu' ? 0 : until - startAt - frozenMs + penaltyMs;
+410 |   ui.time.textContent = formatTime(game ? elapsed : 0);
+411 |   ui.time.classList.toggle('frozen', chaining);
+412 |   const real = revealedScore;
+413 |   shownScore += (real - shownScore) * Math.min(1, dt / 70);
+414 |   if (Math.abs(real - shownScore) < 1) shownScore = real;
+415 |   ui.score.textContent = fmt(Math.round(shownScore));
+416 |   ui.bar.style.width = `${Math.min(100, (shownScore / target) * 100)}%`;
+417 |   ui.maxchain.textContent = `${revealedMaxChain}連鎖`;
+418 |   ui.moves.textContent = String(game?.moves ?? 0);
+419 | 
 ```
 
-- L407: 表示するタイム。終わっていれば終了時刻まで、連鎖中なら最後に進めた時刻まで、それ以外は現在時刻まで。そこから連鎖で止めた時間を引き、ペナルティを足す。
-- L410: 連鎖中はタイムを水色にして、止まっていることを知らせる。
-- L412: 表示スコアを、本当の値との差の一部ずつ近づける（カウントアップ演出）。`dt / 70` で、フレームの間隔に関係なく約70msで追いつく。
-- L413: 差が1未満になったらぴったり合わせる。
-- L415: 目標点に対する進み具合のバーの長さ（最大100%）。
+- L408: 表示するタイム。終わっていれば終了時刻まで、連鎖中なら最後に進めた時刻まで、それ以外は現在時刻まで。そこから連鎖で止めた時間を引き、ペナルティを足す。
+- L411: 連鎖中はタイムを水色にして、止まっていることを知らせる。
+- L413: 表示スコアを、本当の値との差の一部ずつ近づける（カウントアップ演出）。`dt / 70` で、フレームの間隔に関係なく約70msで追いつく。
+- L414: 差が1未満になったらぴったり合わせる。
+- L416: 目標点に対する進み具合のバーの長さ（最大100%）。
 
-**L419–440**
+**L420–441**
 
 ```ts
-419 |   // 1手戻すボタン（ネクスト列の下に置く）
-420 |   const inPlay = mode === 'playing' && !!game;
-421 |   ui.undo.hidden = !inPlay;
-422 |   if (inPlay) {
-423 |     ui.undo.disabled = !canUndo();
-424 |     const slot = renderer.sideSlot();
-425 |     const h = ui.undo.offsetHeight;
-426 |     ui.undo.style.left = `${slot.left}px`;
-427 |     ui.undo.style.top = `${slot.bottom - h}px`;
-428 |     ui.undo.style.width = `${slot.width}px`;
-429 |     // 早送りは「1手戻す」の上に置く。連打の勢いで1手戻してしまわないよう、間を空ける
-430 |     ui.fast.hidden = !chaining;
-431 |     ui.fast.setAttribute('aria-pressed', String(fastForward));
-432 |     ui.fast.style.left = `${slot.left}px`;
-433 |     ui.fast.style.width = `${slot.width}px`;
-434 |     ui.fast.style.top = `${slot.bottom - h - 24 - ui.fast.offsetHeight}px`;
-435 |   } else {
-436 |     ui.fast.hidden = true;
-437 |   }
-438 |   ui.resultUndo.hidden = !(mode === 'result' && game?.finished === 'dead' && game.canUndo());
-439 | }
-440 | 
+420 |   // 1手戻すボタン（ネクスト列の下に置く）
+421 |   const inPlay = mode === 'playing' && !!game;
+422 |   ui.undo.hidden = !inPlay;
+423 |   if (inPlay) {
+424 |     ui.undo.disabled = !canUndo();
+425 |     const slot = renderer.sideSlot();
+426 |     const h = ui.undo.offsetHeight;
+427 |     ui.undo.style.left = `${slot.left}px`;
+428 |     ui.undo.style.top = `${slot.bottom - h}px`;
+429 |     ui.undo.style.width = `${slot.width}px`;
+430 |     // 早送りは「1手戻す」の上に置く。連打の勢いで1手戻してしまわないよう、間を空ける
+431 |     ui.fast.hidden = !chaining;
+432 |     ui.fast.setAttribute('aria-pressed', String(fastForward));
+433 |     ui.fast.style.left = `${slot.left}px`;
+434 |     ui.fast.style.width = `${slot.width}px`;
+435 |     ui.fast.style.top = `${slot.bottom - h - 24 - ui.fast.offsetHeight}px`;
+436 |   } else {
+437 |     ui.fast.hidden = true;
+438 |   }
+439 |   ui.resultUndo.hidden = !(mode === 'result' && game?.finished === 'dead' && game.canUndo());
+440 | }
+441 | 
 ```
 
 「1手戻す」と「早送り」ボタンの表示。早送りは連鎖中だけ出す。連打の勢いで「1手戻す」（+5秒）を押してしまわないよう、間を24px空けて上に置く。
-- L420–421: プレイ中だけ表示。
-- L423: 戻せないとき（演出中など）は押せない状態に。
-- L424–428: canvas の上に重ねたボタンを、ネクスト列の下端に合わせて置く。canvas の大きさは画面によって変わるので、毎フレーム renderer に位置を聞いて合わせている。
-- L438: 結果画面の「1手戻して続ける」ボタンは、窒息して戻せるときだけ表示。
+- L421–422: プレイ中だけ表示。
+- L424: 戻せないとき（演出中など）は押せない状態に。
+- L425–429: canvas の上に重ねたボタンを、ネクスト列の下端に合わせて置く。canvas の大きさは画面によって変わるので、毎フレーム renderer に位置を聞いて合わせている。
+- L439: 結果画面の「1手戻して続ける」ボタンは、窒息して戻せるときだけ表示。
 
 ## メインループ frame
 
-**L441–465**
+**L442–466**
 
 ```ts
-441 | let last = performance.now();
-442 | function frame(now: number): void {
-443 |   const dt = Math.min(50, now - last);
-444 |   last = now;
-445 |   keyboard.update(now);
-446 |   processAnimation(now);
-447 |   processEnd(now);
-448 |   updateHud(now, dt);
-449 |   renderer.render(
-450 |     {
-451 |       field: game ? game.field : emptyField,
-452 |       anim,
-453 |       current: game && !game.finished ? game.current() : null,
-454 |       cursor,
-455 |       nexts: game ? game.nexts() : [],
-456 |       ghost: !!game && !game.finished,
-457 |       cancelHint,
-458 |     },
-459 |     now,
-460 |     dt,
-461 |   );
-462 |   if (pad.enabled) pad.update(game && !game.finished ? game.current() : null, canControl());
-463 |   requestAnimationFrame(frame);
-464 | }
-465 | 
+442 | let last = performance.now();
+443 | function frame(now: number): void {
+444 |   const dt = Math.min(50, now - last);
+445 |   last = now;
+446 |   keyboard.update(now);
+447 |   processAnimation(now);
+448 |   processEnd(now);
+449 |   updateHud(now, dt);
+450 |   renderer.render(
+451 |     {
+452 |       field: game ? game.field : emptyField,
+453 |       anim,
+454 |       current: game && !game.finished ? game.current() : null,
+455 |       cursor,
+456 |       nexts: game ? game.nexts() : [],
+457 |       ghost: !!game && !game.finished,
+458 |       cancelHint,
+459 |     },
+460 |     now,
+461 |     dt,
+462 |   );
+463 |   if (pad.enabled) pad.update(game && !game.finished ? game.current() : null, canControl());
+464 |   requestAnimationFrame(frame);
+465 | }
+466 | 
 ```
 
 1フレームごとに呼ばれる関数。
-- L443: 前のフレームからの経過時間。タブを裏に回していた後などに大きな値になると破片が吹っ飛ぶので、最大50msに抑える。
-- L445–448: 長押しの移動 → 演出のきっかけ → 終了の処理 → 上部の表示、の順に更新。
-- L449–461: 描画担当に「今描くもの」を渡して描いてもらう。メニュー中は飾りの盤面 `emptyField` を描く。
-- L462: ボタン方式のときは、ボタンに描くペアの色と、押せるかどうかを更新する。
-- L463: `requestAnimationFrame(frame)` … 「次に画面を描き替えるタイミングで、もう一度 frame を呼んで」とブラウザに頼む。これで画面のリフレッシュレート（多くは60回/秒）に合わせてループし続ける。
+- L444: 前のフレームからの経過時間。タブを裏に回していた後などに大きな値になると破片が吹っ飛ぶので、最大50msに抑える。
+- L446–449: 長押しの移動 → 演出のきっかけ → 終了の処理 → 上部の表示、の順に更新。
+- L450–462: 描画担当に「今描くもの」を渡して描いてもらう。メニュー中は飾りの盤面 `emptyField` を描く。
+- L463: ボタン方式のときは、ボタンに描くペアの色と、押せるかどうかを更新する。
+- L464: `requestAnimationFrame(frame)` … 「次に画面を描き替えるタイミングで、もう一度 frame を呼んで」とブラウザに頼む。これで画面のリフレッシュレート（多くは60回/秒）に合わせてループし続ける。
 
-**L466–481**
+**L467–482**
 
 ```ts
-466 | // メニュー中に盤面に飾りとして並べる宝石
-467 | const emptyField = Field.fromRows([
-468 |   '......',
+467 | // メニュー中に盤面に飾りとして並べる宝石
+468 | const emptyField = Field.fromRows([
 469 |   '......',
 470 |   '......',
 471 |   '......',
 472 |   '......',
 473 |   '......',
 474 |   '......',
-475 |   '3.....',
-476 |   '20...1',
-477 |   '201.31',
-478 |   '120331',
-479 |   '112002',
-480 | ]);
-481 | 
+475 |   '......',
+476 |   '3.....',
+477 |   '20...1',
+478 |   '201.31',
+479 |   '120331',
+480 |   '112002',
+481 | ]);
+482 | 
 ```
 
 メニュー画面の背景に置く飾りの盤面。`Field.fromRows` に画面の見た目どおりの文字列で書いている。
-`const` は宣言より前で使うとエラーになるが、`frame()` が実際に呼ばれるのはファイルの最後（L790）より後なので問題ない。
+`const` は宣言より前で使うとエラーになるが、`frame()` が実際に呼ばれるのはファイルの最後（L791）より後なので問題ない。
 
 ## 画面の切り替え showOverlay
 
-**L482–491**
+**L483–492**
 
 ```ts
-482 | // ---------- オーバーレイ ----------
-483 | type OverlayName = 'menu' | 'options' | 'ranking' | 'result';
-484 | function showOverlay(name: OverlayName | null): void {
-485 |   ui.menu.hidden = name !== 'menu';
-486 |   ui.options.hidden = name !== 'options';
-487 |   ui.ranking.hidden = name !== 'ranking';
-488 |   ui.result.hidden = name !== 'result';
-489 |   if (name === 'menu') $('start').focus();
-490 | }
-491 | 
+483 | // ---------- オーバーレイ ----------
+484 | type OverlayName = 'menu' | 'options' | 'ranking' | 'result';
+485 | function showOverlay(name: OverlayName | null): void {
+486 |   ui.menu.hidden = name !== 'menu';
+487 |   ui.options.hidden = name !== 'options';
+488 |   ui.ranking.hidden = name !== 'ranking';
+489 |   ui.result.hidden = name !== 'result';
+490 |   if (name === 'menu') $('start').focus();
+491 | }
+492 | 
 ```
 
 メニュー・オプション・ランキング・結果のうち、指定したものだけを表示し、残りを隠す。`null` なら全部隠す（プレイ画面だけになる）。
@@ -867,26 +869,26 @@ HTML 要素の `hidden` を true にすると非表示になる。メニュー�
 
 ## 結果画面 showResult
 
-**L492–508**
+**L493–509**
 
 ```ts
-492 | /** saved は保存した結果。窒息のときと、保存できなかったときは null */
-493 | function showResult(kind: 'cleared' | 'dead', elapsed: number, saved: SubmitResult | null): void {
-494 |   if (!game) return;
-495 |   const rank = saved?.rank;
-496 |   const prevBest = saved?.prevBest?.timeMs;
-497 |   const prevSeedBest = saved?.prevSeedBest?.timeMs;
-498 |   mode = 'result';
-499 |   const kindEl = $('result-kind');
-500 |   kindEl.textContent = kind === 'cleared' ? (rank === 1 ? 'NEW RECORD' : 'CLEAR') : '窒息';
-501 |   kindEl.classList.toggle('dead', kind === 'dead');
-502 |   $('result-time').textContent = formatTime(elapsed);
-503 |   const delta = $('result-delta');
-504 |   delta.className = 'result-delta';
-505 |   if (kind === 'cleared' && !saved) {
-506 |     delta.textContent = '記録を保存できませんでした';
-507 |     delta.classList.add('worse');
-508 |   } else if (kind === 'cleared') {
+493 | /** saved は保存した結果。窒息のときと、保存できなかったときは null */
+494 | function showResult(kind: 'cleared' | 'dead', elapsed: number, saved: SubmitResult | null): void {
+495 |   if (!game) return;
+496 |   const rank = saved?.rank;
+497 |   const prevBest = saved?.prevBest?.timeMs;
+498 |   const prevSeedBest = saved?.prevSeedBest?.timeMs;
+499 |   mode = 'result';
+500 |   const kindEl = $('result-kind');
+501 |   kindEl.textContent = kind === 'cleared' ? (rank === 1 ? 'NEW RECORD' : 'CLEAR') : '窒息';
+502 |   kindEl.classList.toggle('dead', kind === 'dead');
+503 |   $('result-time').textContent = formatTime(elapsed);
+504 |   const delta = $('result-delta');
+505 |   delta.className = 'result-delta';
+506 |   if (kind === 'cleared' && !saved) {
+507 |     delta.textContent = '記録を保存できませんでした';
+508 |     delta.classList.add('worse');
+509 |   } else if (kind === 'cleared') {
 ```
 
 - 引数: 種類（クリア／窒息）、タイム、保存した結果（順位と、これまでのベスト）。
@@ -894,73 +896,73 @@ HTML 要素の `hidden` を true にすると非表示になる。メニュー�
 - `classList.toggle('dead', 条件)` … 条件が真ならクラスを付け、偽なら外す。窒息なら赤い見出しにする。
 - 差分表示のクラスをいったんリセットする。
 
-**L509–527**
+**L510–528**
 
 ```ts
-509 |     const parts: string[] = [];
-510 |     if (prevBest !== undefined) {
-511 |       const d = elapsed - prevBest;
-512 |       parts.push(`ベスト ${d <= 0 ? '−' : '+'}${formatTime(Math.abs(d))}`);
-513 |       delta.classList.add(d <= 0 ? 'better' : 'worse');
-514 |     } else {
-515 |       parts.push('初記録');
-516 |       delta.classList.add('better');
-517 |     }
-518 |     if (prevSeedBest !== undefined) {
-519 |       const d = elapsed - prevSeedBest;
-520 |       parts.push(`このシード ${d <= 0 ? '−' : '+'}${formatTime(Math.abs(d))}`);
-521 |     }
-522 |     if (rank) parts.push(`${rank}位`);
-523 |     delta.textContent = parts.join('　');
-524 |   } else {
-525 |     delta.textContent = game.canUndo() ? `1手戻すと +${CONFIG.UNDO_PENALTY_MS / 1000}秒で続行できます` : '記録なし';
-526 |     delta.classList.add('worse');
-527 |   }
+510 |     const parts: string[] = [];
+511 |     if (prevBest !== undefined) {
+512 |       const d = elapsed - prevBest;
+513 |       parts.push(`ベスト ${d <= 0 ? '−' : '+'}${formatTime(Math.abs(d))}`);
+514 |       delta.classList.add(d <= 0 ? 'better' : 'worse');
+515 |     } else {
+516 |       parts.push('初記録');
+517 |       delta.classList.add('better');
+518 |     }
+519 |     if (prevSeedBest !== undefined) {
+520 |       const d = elapsed - prevSeedBest;
+521 |       parts.push(`このシード ${d <= 0 ? '−' : '+'}${formatTime(Math.abs(d))}`);
+522 |     }
+523 |     if (rank) parts.push(`${rank}位`);
+524 |     delta.textContent = parts.join('　');
+525 |   } else {
+526 |     delta.textContent = game.canUndo() ? `1手戻すと +${CONFIG.UNDO_PENALTY_MS / 1000}秒で続行できます` : '記録なし';
+527 |     delta.classList.add('worse');
+528 |   }
 ```
 
 - クリアの場合: ベストとの差を「ベスト −0:01.23」の形で作る。速ければ（差が0以下）緑、遅ければ赤。初めての記録なら「初記録」。シード別ベストとの差、順位も並べて、全角スペースでつなぐ。
 - 窒息の場合: 1手戻せるなら「1手戻すと +5秒で続行できます」と案内する。
 
-**L528–537**
+**L529–538**
 
 ```ts
-528 |   $('result-target').textContent = fmt(target);
-529 |   $('result-score').textContent = fmt(game.score);
-530 |   $('result-seed').textContent = String(game.seed);
-531 |   $('result-chain').textContent = `${game.maxChain}連鎖`;
-532 |   $('result-moves').textContent = String(game.moves);
-533 |   $('result-undos').textContent = String(game.undos);
-534 |   showOverlay('result');
-535 |   $('retry').focus();
-536 | }
-537 | 
+529 |   $('result-target').textContent = fmt(target);
+530 |   $('result-score').textContent = fmt(game.score);
+531 |   $('result-seed').textContent = String(game.seed);
+532 |   $('result-chain').textContent = `${game.maxChain}連鎖`;
+533 |   $('result-moves').textContent = String(game.moves);
+534 |   $('result-undos').textContent = String(game.undos);
+535 |   showOverlay('result');
+536 |   $('retry').focus();
+537 | }
+538 | 
 ```
 
 目標点・スコア・シード・最大連鎖・手数・戻した回数を表示して、結果画面を開く。Enter ですぐリトライできるようリトライボタンにフォーカス。
 
 ## メニューの組み立て
 
-**L538–555**
+**L539–556**
 
 ```ts
-538 | // ---------- メニューの組み立て ----------
-539 | function renderTargets(): void {
-540 |   ui.targets.replaceChildren(
-541 |     ...CONFIG.TARGETS.map((t) => {
-542 |       const b = document.createElement('button');
-543 |       b.type = 'button';
-544 |       b.className = 'seg-btn';
-545 |       b.textContent = targetLabel(t);
-546 |       b.setAttribute('aria-pressed', String(t === target));
-547 |       b.addEventListener('click', () => {
-548 |         target = t;
-549 |         renderTargets();
-550 |       });
-551 |       return b;
-552 |     }),
-553 |   );
-554 | }
-555 | 
+539 | // ---------- メニューの組み立て ----------
+540 | function renderTargets(): void {
+541 |   ui.targets.replaceChildren(
+542 |     ...CONFIG.TARGETS.map((t) => {
+543 |       const b = document.createElement('button');
+544 |       b.type = 'button';
+545 |       b.className = 'seg-btn';
+546 |       b.textContent = targetLabel(t);
+547 |       b.setAttribute('aria-pressed', String(t === target));
+548 |       b.addEventListener('click', () => {
+549 |         target = t;
+550 |         renderTargets();
+551 |       });
+552 |       return b;
+553 |     }),
+554 |   );
+555 | }
+556 | 
 ```
 
 `renderTargets()` … 目標点のボタンを作り直す。
@@ -968,374 +970,374 @@ HTML 要素の `hidden` を true にすると非表示になる。メニュー�
 - 各目標点についてボタンを作り（`document.createElement('button')`）、選ばれているものには `aria-pressed="true"` を付ける。CSS はこの属性を見て金色の「選択中」の見た目にする。`aria-pressed` は読み上げソフトにも「押されている」と伝わる。
 - クリックされたら、その目標点を選んで作り直す。
 
-**L556–563**
+**L557–564**
 
 ```ts
-556 | function setSeedMode(m: 'random' | 'fixed'): void {
-557 |   seedMode = m;
-558 |   ui.seedRandom.setAttribute('aria-pressed', String(m === 'random'));
-559 |   ui.seedFixed.setAttribute('aria-pressed', String(m === 'fixed'));
-560 |   ui.seedInput.disabled = m === 'random';
-561 |   if (m === 'fixed') ui.seedInput.focus();
-562 | }
-563 | 
+557 | function setSeedMode(m: 'random' | 'fixed'): void {
+558 |   seedMode = m;
+559 |   ui.seedRandom.setAttribute('aria-pressed', String(m === 'random'));
+560 |   ui.seedFixed.setAttribute('aria-pressed', String(m === 'fixed'));
+561 |   ui.seedInput.disabled = m === 'random';
+562 |   if (m === 'fixed') ui.seedInput.focus();
+563 | }
+564 | 
 ```
 
 `setSeedMode(m)` … シードの選び方を切り替える。ランダムなら番号の入力欄を無効にし、番号指定なら入力欄にカーソルを移す。
 
-**L564–583**
+**L565–584**
 
 ```ts
-564 | function renderHowto(): void {
-565 |   const arrow =
-566 |     '<b>キーボード</b>　<kbd>←</kbd><kbd>→</kbd> 移動　<kbd>Z</kbd><kbd>X</kbd> 回転　<kbd>↓</kbd>/<kbd>↑</kbd> 設置';
-567 |   const direct =
-568 |     '<b>キーボード</b>　<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 子ぷよの向き　<kbd>H</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd><kbd>;</kbd><kbd>\'</kbd> その列に設置';
-569 |   const touch = {
-570 |     single:
-571 |       '<b>タッチ</b>　列をタップで縦置き、フリックで子ぷよの向き。盤面の外まで引っぱるか2本目の指でタップすると取り消し（マウスは右クリック）',
-572 |     twohand:
-573 |       '<b>タッチ（両手）</b>　左半分を横にスワイプで列、右半分をフリックで子ぷよの向き。右を離すと設置、左を先に離すと取り消し（左は押したままでよい）',
-574 |     buttons: '<b>タッチ（ボタン）</b>　盤面の下のボタンで置き方を選び、離すと設置。ボタンの外までずらして離すと取り消し',
-575 |     swipe:
-576 |       '<b>タッチ（スワイプ）</b>　指を左右に動かして列、上か下にスワイプで設置。画面の左半分をタップで左回転、右半分をタップで右回転（列を決めている指を触れたままでもタップできる）',
-577 |   }[options.touchScheme];
-578 |   const common = `${touch}<br><b>連鎖中</b>　タイムは止まる。早送りボタンか<kbd>Space</kbd>で早送り<br><kbd>Q</kbd> 1手戻す(+5秒)　<kbd>R</kbd> リトライ　<kbd>N</kbd> 新しいシード　<kbd>Esc</kbd> メニュー`;
-579 |   const key = options.controlScheme === 'arrow' ? arrow : direct;
-580 |   ui.howto.innerHTML = `${key}<br>${common}`;
-581 |   ui.keyhelp.innerHTML = `${key.replace('<b>キーボード</b>　', '')}<br><kbd>Q</kbd>/<kbd>BS</kbd> 1手戻す(+5秒)<br><kbd>R</kbd> リトライ　<kbd>N</kbd> 新シード<br><kbd>Esc</kbd> メニュー`;
-582 | }
-583 | 
+565 | function renderHowto(): void {
+566 |   const arrow =
+567 |     '<b>キーボード</b>　<kbd>←</kbd><kbd>→</kbd> 移動　<kbd>Z</kbd><kbd>X</kbd> 回転　<kbd>↓</kbd>/<kbd>↑</kbd> 設置';
+568 |   const direct =
+569 |     '<b>キーボード</b>　<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 子ぷよの向き　<kbd>H</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd><kbd>;</kbd><kbd>\'</kbd> その列に設置';
+570 |   const touch = {
+571 |     single:
+572 |       '<b>タッチ</b>　列をタップで縦置き、フリックで子ぷよの向き。盤面の外まで引っぱるか2本目の指でタップすると取り消し（マウスは右クリック）',
+573 |     twohand:
+574 |       '<b>タッチ（両手）</b>　左半分を横にスワイプで列、右半分をフリックで子ぷよの向き。右を離すと設置、左を先に離すと取り消し（左は押したままでよい）',
+575 |     buttons: '<b>タッチ（ボタン）</b>　盤面の下のボタンで置き方を選び、離すと設置。ボタンの外までずらして離すと取り消し',
+576 |     swipe:
+577 |       '<b>タッチ（スワイプ）</b>　指を左右に動かして列、上か下にスワイプで設置。画面の左半分をタップで左回転、右半分をタップで右回転（列を決めている指を触れたままでもタップできる）',
+578 |   }[options.touchScheme];
+579 |   const common = `${touch}<br><b>連鎖中</b>　タイムは止まる。早送りボタンか<kbd>Space</kbd>で早送り<br><kbd>Q</kbd> 1手戻す(+5秒)　<kbd>R</kbd> リトライ　<kbd>N</kbd> 新しいシード　<kbd>Esc</kbd> メニュー`;
+580 |   const key = options.controlScheme === 'arrow' ? arrow : direct;
+581 |   ui.howto.innerHTML = `${key}<br>${common}`;
+582 |   ui.keyhelp.innerHTML = `${key.replace('<b>キーボード</b>　', '')}<br><kbd>Q</kbd>/<kbd>BS</kbd> 1手戻す(+5秒)<br><kbd>R</kbd> リトライ　<kbd>N</kbd> 新シード<br><kbd>Esc</kbd> メニュー`;
+583 | }
+584 | 
 ```
 
 `renderHowto()` … 遊び方の説明文を、今の操作方式に合わせて作る。メニュー画面用（`howto`）と、PCのプレイ画面右側用（`keyhelp`）の2か所。`<kbd>` はキーボードのキーを表す HTML の要素で、CSS でキーっぽい見た目にしている。
-- L569–577: タッチの説明は、片手・両手・ボタン・スワイプの4方式から選ぶ。`{ single: …, twohand: …, … }[options.touchScheme]` は、オブジェクトを作ってすぐに今の方式の名前で取り出す書き方。
+- L570–578: タッチの説明は、片手・両手・ボタン・スワイプの4方式から選ぶ。`{ single: …, twohand: …, … }[options.touchScheme]` は、オブジェクトを作ってすぐに今の方式の名前で取り出す書き方。
 
 ## オプションの反映 applyOptions
 
-**L584–625**
+**L585–626**
 
 ```ts
-584 | function applyOptions(): void {
-585 |   keyboard.scheme = options.controlScheme;
-586 |   pointer.threshold = options.flickThreshold;
-587 |   pointer.enabled = options.touchScheme === 'single';
-588 |   twoHand.enabled = options.touchScheme === 'twohand';
-589 |   twoHand.threshold = options.flickThreshold;
-590 |   twoHand.columnStep = options.columnStep;
-591 |   pad.enabled = options.touchScheme === 'buttons';
-592 |   $('pad').hidden = !pad.enabled;
-593 |   swipe.enabled = options.touchScheme === 'swipe';
-594 |   swipe.columnStep = options.columnStep;
-595 |   document.body.classList.toggle('swipe-mode', swipe.enabled);
-596 |   sound.setVolume(options.sfxVolume);
-597 |   for (const b of $('opt-scheme').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-598 |     b.setAttribute('aria-pressed', String(b.dataset.value === options.controlScheme));
-599 |   }
-600 |   for (const b of $('opt-spawn-col').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-601 |     b.setAttribute('aria-pressed', String(b.dataset.value === options.spawnCol));
-602 |   }
-603 |   for (const b of $('opt-spawn-rot').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-604 |     b.setAttribute('aria-pressed', String(b.dataset.value === options.spawnRot));
-605 |   }
-606 |   for (const b of $('opt-touch').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-607 |     b.setAttribute('aria-pressed', String(b.dataset.value === options.touchScheme));
-608 |   }
-609 |   const step = $<HTMLInputElement>('opt-step');
-610 |   step.value = String(options.columnStep);
-611 |   $('opt-step-out').textContent = `${options.columnStep}px`;
-612 |   $('opt-step-group').hidden = options.touchScheme !== 'twohand' && options.touchScheme !== 'swipe';
-613 |   const flick = $<HTMLInputElement>('opt-flick');
-614 |   flick.value = String(options.flickThreshold);
-615 |   $('opt-flick-out').textContent = `${options.flickThreshold}px`;
-616 |   const speed = $<HTMLInputElement>('opt-speed');
-617 |   speed.value = String(options.chainSpeed);
-618 |   $('opt-speed-out').textContent = `${options.chainSpeed}倍`;
-619 |   const vol = $<HTMLInputElement>('opt-volume');
-620 |   vol.value = String(options.sfxVolume);
-621 |   $('opt-volume-out').textContent = `${Math.round(options.sfxVolume * 100)}%`;
-622 |   renderHowto();
-623 |   saveOptions(options);
-624 | }
-625 | 
+585 | function applyOptions(): void {
+586 |   keyboard.scheme = options.controlScheme;
+587 |   pointer.threshold = options.flickThreshold;
+588 |   pointer.enabled = options.touchScheme === 'single';
+589 |   twoHand.enabled = options.touchScheme === 'twohand';
+590 |   twoHand.threshold = options.flickThreshold;
+591 |   twoHand.columnStep = options.columnStep;
+592 |   pad.enabled = options.touchScheme === 'buttons';
+593 |   $('pad').hidden = !pad.enabled;
+594 |   swipe.enabled = options.touchScheme === 'swipe';
+595 |   swipe.columnStep = options.columnStep;
+596 |   document.body.classList.toggle('swipe-mode', swipe.enabled);
+597 |   sound.setVolume(options.sfxVolume);
+598 |   for (const b of $('opt-scheme').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+599 |     b.setAttribute('aria-pressed', String(b.dataset.value === options.controlScheme));
+600 |   }
+601 |   for (const b of $('opt-spawn-col').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+602 |     b.setAttribute('aria-pressed', String(b.dataset.value === options.spawnCol));
+603 |   }
+604 |   for (const b of $('opt-spawn-rot').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+605 |     b.setAttribute('aria-pressed', String(b.dataset.value === options.spawnRot));
+606 |   }
+607 |   for (const b of $('opt-touch').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+608 |     b.setAttribute('aria-pressed', String(b.dataset.value === options.touchScheme));
+609 |   }
+610 |   const step = $<HTMLInputElement>('opt-step');
+611 |   step.value = String(options.columnStep);
+612 |   $('opt-step-out').textContent = `${options.columnStep}px`;
+613 |   $('opt-step-group').hidden = options.touchScheme !== 'twohand' && options.touchScheme !== 'swipe';
+614 |   const flick = $<HTMLInputElement>('opt-flick');
+615 |   flick.value = String(options.flickThreshold);
+616 |   $('opt-flick-out').textContent = `${options.flickThreshold}px`;
+617 |   const speed = $<HTMLInputElement>('opt-speed');
+618 |   speed.value = String(options.chainSpeed);
+619 |   $('opt-speed-out').textContent = `${options.chainSpeed}倍`;
+620 |   const vol = $<HTMLInputElement>('opt-volume');
+621 |   vol.value = String(options.sfxVolume);
+622 |   $('opt-volume-out').textContent = `${Math.round(options.sfxVolume * 100)}%`;
+623 |   renderHowto();
+624 |   saveOptions(options);
+625 | }
+626 | 
 ```
 
 オプションが変わるたびに呼ぶ。
-- L585–596: 入力・音に設定を反映。タッチは片手（`pointer`）・両手（`twoHand`）・ボタン（`pad`）・スワイプ（`swipe`）のどれか1つだけを `enabled` にする。ボタン方式のときはボタン（`#pad`）を表示する。スワイプ方式のときは `body` に `swipe-mode` クラスを付ける（CSS で、上部の表示の上でスワイプしてもページが動かないようにする）。
-- L597–608: 操作方式・次のペアの列・子ぷよの向き・タッチ操作のボタンの選択状態を更新。`querySelectorAll('.seg-btn')` でその中のボタンを全部取り、`data-value` 属性（HTML の `data-value="arrow"`。JavaScript からは `dataset.value`）と比べる。
-- L609–621: スライダーの位置と、横の数値表示（連鎖の速さは「1.5倍」の形）を更新。「1列動かす距離」のスライダーは両手モードとスワイプ方式のときだけ表示する（`hidden`）。
-- L622–623: 説明文を作り直して、設定を保存。
+- L586–597: 入力・音に設定を反映。タッチは片手（`pointer`）・両手（`twoHand`）・ボタン（`pad`）・スワイプ（`swipe`）のどれか1つだけを `enabled` にする。ボタン方式のときはボタン（`#pad`）を表示する。スワイプ方式のときは `body` に `swipe-mode` クラスを付ける（CSS で、上部の表示の上でスワイプしてもページが動かないようにする）。
+- L598–609: 操作方式・次のペアの列・子ぷよの向き・タッチ操作のボタンの選択状態を更新。`querySelectorAll('.seg-btn')` でその中のボタンを全部取り、`data-value` 属性（HTML の `data-value="arrow"`。JavaScript からは `dataset.value`）と比べる。
+- L610–622: スライダーの位置と、横の数値表示（連鎖の速さは「1.5倍」の形）を更新。「1列動かす距離」のスライダーは両手モードとスワイプ方式のときだけ表示する（`hidden`）。
+- L623–624: 説明文を作り直して、設定を保存。
 
 ## ランキング画面 renderRanking
 
-**L626–632**
+**L627–633**
 
 ```ts
-626 | /** 押したものだけが選ばれた状態になるよう、ボタンの列の表示を合わせる */
-627 | function markSelected(id: string, value: string): void {
-628 |   for (const b of $(id).querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-629 |     b.setAttribute('aria-pressed', String(b.dataset.value === value));
-630 |   }
-631 | }
-632 | 
+627 | /** 押したものだけが選ばれた状態になるよう、ボタンの列の表示を合わせる */
+628 | function markSelected(id: string, value: string): void {
+629 |   for (const b of $(id).querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+630 |     b.setAttribute('aria-pressed', String(b.dataset.value === value));
+631 |   }
+632 | }
+633 | 
 ```
 
 `markSelected` … ボタンの列のうち、`data-value` が今の値と同じものだけを選ばれた見た目にする。
 
-**L633–640**
+**L634–641**
 
 ```ts
-633 | const chart = new HistoryChart<SavedRun>($<HTMLCanvasElement>('rank-chart'), (r) => {
-634 |   const d = r && new Date(r.date);
-635 |   $('chart-detail').textContent =
-636 |     r && d
-637 |       ? `${formatTime(r.timeMs)}　${d.toLocaleDateString('ja-JP')} ${d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}　シード ${r.seed}　${r.maxChain}連鎖　${r.moves}手　戻し ${r.undos ?? 0}`
-638 |       : '点をタップすると、その回の記録が出ます';
-639 | });
-640 | 
+634 | const chart = new HistoryChart<SavedRun>($<HTMLCanvasElement>('rank-chart'), (r) => {
+635 |   const d = r && new Date(r.date);
+636 |   $('chart-detail').textContent =
+637 |     r && d
+638 |       ? `${formatTime(r.timeMs)}　${d.toLocaleDateString('ja-JP')} ${d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}　シード ${r.seed}　${r.maxChain}連鎖　${r.moves}手　戻し ${r.undos ?? 0}`
+639 |       : '点をタップすると、その回の記録が出ます';
+640 | });
+641 | 
 ```
 
 グラフ（`render/history.ts`）を作る。点が選ばれたら、その回の日時・タイム・シードなどを下に文字で出す。
 
-**L641–678**
+**L642–679**
 
 ```ts
-641 | async function renderRanking(): Promise<void> {
-642 |   ui.rankTabs.replaceChildren(
-643 |     ...CONFIG.TARGETS.map((t) => {
-644 |       const b = document.createElement('button');
-645 |       b.type = 'button';
-646 |       b.className = 'seg-btn';
-647 |       b.textContent = targetLabel(t);
-648 |       b.setAttribute('aria-pressed', String(t === rankTarget));
-649 |       b.addEventListener('click', () => {
-650 |         rankTarget = t;
-651 |         void renderRanking();
-652 |       });
-653 |       return b;
-654 |     }),
-655 |   );
-656 |   ui.rankNote.hidden = configSignature() === 'default';
-657 |   markSelected('rank-view', rankView);
-658 |   markSelected('rank-rule', rankOld ? 'old' : 'now');
-659 |   markSelected('chart-days', chartDays);
-660 |   $('rank-list').hidden = rankView !== 'list';
-661 |   $('rank-graph').hidden = rankView !== 'graph';
-662 | 
-663 |   // 読み込んでいる間に別のタブが選ばれたら、古いほうの結果は捨てる
-664 |   const request = ++rankRequest;
-665 |   try {
-666 |     const [old, runs] = await Promise.all([
-667 |       hasOldRuns(),
-668 |       rankView === 'list' ? getTop(rankTarget, rankOld, 10) : getHistory(rankTarget, rankOld),
-669 |     ]);
-670 |     if (request !== rankRequest) return;
-671 |     $('rank-rule').hidden = !old;
-672 |     if (rankView === 'list') renderRankList(runs);
-673 |     else renderRankGraph(runs);
-674 |   } catch {
-675 |     if (request === rankRequest) rankStatus('記録を読み込めませんでした。プライベートモードでは保存できないことがあります', true);
-676 |   }
-677 | }
-678 | 
+642 | async function renderRanking(): Promise<void> {
+643 |   ui.rankTabs.replaceChildren(
+644 |     ...CONFIG.TARGETS.map((t) => {
+645 |       const b = document.createElement('button');
+646 |       b.type = 'button';
+647 |       b.className = 'seg-btn';
+648 |       b.textContent = targetLabel(t);
+649 |       b.setAttribute('aria-pressed', String(t === rankTarget));
+650 |       b.addEventListener('click', () => {
+651 |         rankTarget = t;
+652 |         void renderRanking();
+653 |       });
+654 |       return b;
+655 |     }),
+656 |   );
+657 |   ui.rankNote.hidden = configSignature() === 'default';
+658 |   markSelected('rank-view', rankView);
+659 |   markSelected('rank-rule', rankOld ? 'old' : 'now');
+660 |   markSelected('chart-days', chartDays);
+661 |   $('rank-list').hidden = rankView !== 'list';
+662 |   $('rank-graph').hidden = rankView !== 'graph';
+663 | 
+664 |   // 読み込んでいる間に別のタブが選ばれたら、古いほうの結果は捨てる
+665 |   const request = ++rankRequest;
+666 |   try {
+667 |     const [old, runs] = await Promise.all([
+668 |       hasOldRuns(),
+669 |       rankView === 'list' ? getTop(rankTarget, rankOld, 10) : getHistory(rankTarget, rankOld),
+670 |     ]);
+671 |     if (request !== rankRequest) return;
+672 |     $('rank-rule').hidden = !old;
+673 |     if (rankView === 'list') renderRankList(runs);
+674 |     else renderRankGraph(runs);
+675 |   } catch {
+676 |     if (request === rankRequest) rankStatus('記録を読み込めませんでした。プライベートモードでは保存できないことがあります', true);
+677 |   }
+678 | }
+679 | 
 ```
 
 記録の読み込みには少し時間がかかるので、`async` / `await` で終わるのを待つ。
 - 目標点のタブを作り、一覧とグラフのどちらを出すかを切り替える。
-- L664: 読み込むたびに番号を付ける。待っている間に別のタブが押されたら、番号が変わっているので古い結果を捨てる。
-- L666: 「以前の記録があるか」と記録を同時に読む。一覧は上位10件、グラフは全部。
+- L665: 読み込むたびに番号を付ける。待っている間に別のタブが押されたら、番号が変わっているので古い結果を捨てる。
+- L667: 「以前の記録があるか」と記録を同時に読む。一覧は上位10件、グラフは全部。
 - 保存できない環境では、その旨を表示する。
 
-**L679–694**
+**L680–695**
 
 ```ts
-679 | function renderRankGraph(runs: SavedRun[]): void {
-680 |   const days = chartDays === 'all' ? null : Number(chartDays);
-681 |   chart.set(runs, days);
-682 |   const best = bestSteps(runs).at(-1);
-683 |   $('chart-summary').textContent = best
-684 |     ? `この期間 ${fmt(chart.count)}回　全部で ${fmt(runs.length)}回　自己ベスト ${formatTime(best.timeMs)}`
-685 |     : 'まだ記録がありません。クリアすると、ここに点が増えていきます';
-686 |   $('chart-body').hidden = !best;
-687 | }
-688 | 
-689 | function rankStatus(text: string, bad = false): void {
-690 |   const el = $('rank-status');
-691 |   el.textContent = text;
-692 |   el.classList.toggle('bad', bad);
-693 | }
-694 | 
+680 | function renderRankGraph(runs: SavedRun[]): void {
+681 |   const days = chartDays === 'all' ? null : Number(chartDays);
+682 |   chart.set(runs, days);
+683 |   const best = bestSteps(runs).at(-1);
+684 |   $('chart-summary').textContent = best
+685 |     ? `この期間 ${fmt(chart.count)}回　全部で ${fmt(runs.length)}回　自己ベスト ${formatTime(best.timeMs)}`
+686 |     : 'まだ記録がありません。クリアすると、ここに点が増えていきます';
+687 |   $('chart-body').hidden = !best;
+688 | }
+689 | 
+690 | function rankStatus(text: string, bad = false): void {
+691 |   const el = $('rank-status');
+692 |   el.textContent = text;
+693 |   el.classList.toggle('bad', bad);
+694 | }
+695 | 
 ```
 
 - `renderRankGraph` … 選ばれた期間でグラフを描き、回数と自己ベストを出す。記録がなければグラフを隠す。
 - `rankStatus` … 書き出しや読み込みの結果、エラーを画面の下に出す。
 
-**L695–723**
+**L696–724**
 
 ```ts
-695 | function renderRankList(list: SavedRun[]): void {
-696 |   if (list.length === 0) {
-697 |     ui.rankBody.innerHTML = '<tr><td class="empty" colspan="7">まだ記録がありません。最初の1本を走ろう。</td></tr>';
-698 |     return;
-699 |   }
-700 |   ui.rankBody.replaceChildren(
-701 |     ...list.map((r, i) => {
-702 |       const tr = document.createElement('tr');
-703 |       if (i === 0) tr.className = 'top';
-704 |       const d = new Date(r.date);
-705 |       const cells = [
-706 |         String(i + 1),
-707 |         formatTime(r.timeMs),
-708 |         String(r.seed),
-709 |         `${r.maxChain}`,
-710 |         String(r.moves),
-711 |         String(r.undos ?? 0),
-712 |         `${d.getMonth() + 1}/${d.getDate()}`,
-713 |       ];
-714 |       for (const c of cells) {
-715 |         const td = document.createElement('td');
-716 |         td.textContent = c;
-717 |         tr.append(td);
-718 |       }
-719 |       return tr;
-720 |     }),
-721 |   );
-722 | }
-723 | 
+696 | function renderRankList(list: SavedRun[]): void {
+697 |   if (list.length === 0) {
+698 |     ui.rankBody.innerHTML = '<tr><td class="empty" colspan="7">まだ記録がありません。最初の1本を走ろう。</td></tr>';
+699 |     return;
+700 |   }
+701 |   ui.rankBody.replaceChildren(
+702 |     ...list.map((r, i) => {
+703 |       const tr = document.createElement('tr');
+704 |       if (i === 0) tr.className = 'top';
+705 |       const d = new Date(r.date);
+706 |       const cells = [
+707 |         String(i + 1),
+708 |         formatTime(r.timeMs),
+709 |         String(r.seed),
+710 |         `${r.maxChain}`,
+711 |         String(r.moves),
+712 |         String(r.undos ?? 0),
+713 |         `${d.getMonth() + 1}/${d.getDate()}`,
+714 |       ];
+715 |       for (const c of cells) {
+716 |         const td = document.createElement('td');
+717 |         td.textContent = c;
+718 |         tr.append(td);
+719 |       }
+720 |       return tr;
+721 |     }),
+722 |   );
+723 | }
+724 | 
 ```
 
 上位10件の表を作る。1位の行は `top` クラスで金色にする。セルの文字は `textContent` で入れるので、HTML として解釈されず安全。`getMonth()` は0始まり（1月が0）なので1を足す。
 
 ## ボタンなどのイベント
 
-**L724–784**
+**L725–785**
 
 ```ts
-724 | // ---------- イベント ----------
-725 | ui.seedRandom.addEventListener('click', () => setSeedMode('random'));
-726 | ui.seedFixed.addEventListener('click', () => setSeedMode('fixed'));
-727 | $('start').addEventListener('click', () => startGame(chosenSeed()));
-728 | $('open-options').addEventListener('click', () => showOverlay('options'));
-729 | $('close-options').addEventListener('click', () => showOverlay('menu'));
-730 | $('open-ranking').addEventListener('click', () => {
-731 |   rankTarget = target;
-732 |   rankStatus('');
-733 |   void renderRanking();
-734 |   showOverlay('ranking');
-735 | });
-736 | $('close-ranking').addEventListener('click', () => showOverlay('menu'));
-737 | $('ranking').addEventListener('click', (e) => {
-738 |   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('.seg-btn[data-value]');
-739 |   if (!b) return;
-740 |   const value = b.dataset.value!;
-741 |   if (b.parentElement!.id === 'rank-view') rankView = value as typeof rankView;
-742 |   if (b.parentElement!.id === 'rank-rule') rankOld = value === 'old';
-743 |   if (b.parentElement!.id === 'chart-days') chartDays = value;
-744 |   void renderRanking();
-745 | });
-746 | $('export-records').addEventListener('click', async () => {
-747 |   try {
-748 |     const { text, count } = await exportRecords();
-749 |     if (!count) return rankStatus('書き出す記録がありません');
-750 |     const a = document.createElement('a');
-751 |     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-752 |     a.download = `dopapuyo-${new Date().toISOString().slice(0, 10)}.json`;
-753 |     a.click();
-754 |     window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-755 |     rankStatus(`${fmt(count)}件の記録を書き出しました`);
-756 |   } catch {
-757 |     rankStatus('書き出せませんでした', true);
-758 |   }
-759 | });
-760 | const importFile = $<HTMLInputElement>('import-file');
-761 | $('import-records').addEventListener('click', () => importFile.click());
-762 | importFile.addEventListener('change', async () => {
-763 |   const file = importFile.files?.[0];
-764 |   importFile.value = ''; // 同じファイルをもう一度選べるように
-765 |   if (!file) return;
-766 |   try {
-767 |     const added = await importRecords(await file.text());
-768 |     rankStatus(added ? `${fmt(added)}件の記録を読み込みました` : '新しい記録はありませんでした');
-769 |     await renderRanking();
-770 |   } catch (e) {
-771 |     rankStatus(e instanceof Error && e.message ? e.message : '読み込めませんでした', true);
-772 |   }
-773 | });
-774 | $('retry').addEventListener('click', () => handlers.retry());
-775 | $('new-seed').addEventListener('click', () => handlers.newSeed());
-776 | $('to-menu').addEventListener('click', goMenu);
-777 | ui.undo.addEventListener('click', undo);
-778 | // 押した瞬間に効かせる
-779 | ui.fast.addEventListener('pointerdown', (e) => {
-780 |   e.preventDefault();
-781 |   startFastForward();
-782 | });
-783 | ui.resultUndo.addEventListener('click', undo);
-784 | 
+725 | // ---------- イベント ----------
+726 | ui.seedRandom.addEventListener('click', () => setSeedMode('random'));
+727 | ui.seedFixed.addEventListener('click', () => setSeedMode('fixed'));
+728 | $('start').addEventListener('click', () => startGame(chosenSeed()));
+729 | $('open-options').addEventListener('click', () => showOverlay('options'));
+730 | $('close-options').addEventListener('click', () => showOverlay('menu'));
+731 | $('open-ranking').addEventListener('click', () => {
+732 |   rankTarget = target;
+733 |   rankStatus('');
+734 |   void renderRanking();
+735 |   showOverlay('ranking');
+736 | });
+737 | $('close-ranking').addEventListener('click', () => showOverlay('menu'));
+738 | $('ranking').addEventListener('click', (e) => {
+739 |   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('.seg-btn[data-value]');
+740 |   if (!b) return;
+741 |   const value = b.dataset.value!;
+742 |   if (b.parentElement!.id === 'rank-view') rankView = value as typeof rankView;
+743 |   if (b.parentElement!.id === 'rank-rule') rankOld = value === 'old';
+744 |   if (b.parentElement!.id === 'chart-days') chartDays = value;
+745 |   void renderRanking();
+746 | });
+747 | $('export-records').addEventListener('click', async () => {
+748 |   try {
+749 |     const { text, count } = await exportRecords();
+750 |     if (!count) return rankStatus('書き出す記録がありません');
+751 |     const a = document.createElement('a');
+752 |     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+753 |     a.download = `dopapuyo-${new Date().toISOString().slice(0, 10)}.json`;
+754 |     a.click();
+755 |     window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+756 |     rankStatus(`${fmt(count)}件の記録を書き出しました`);
+757 |   } catch {
+758 |     rankStatus('書き出せませんでした', true);
+759 |   }
+760 | });
+761 | const importFile = $<HTMLInputElement>('import-file');
+762 | $('import-records').addEventListener('click', () => importFile.click());
+763 | importFile.addEventListener('change', async () => {
+764 |   const file = importFile.files?.[0];
+765 |   importFile.value = ''; // 同じファイルをもう一度選べるように
+766 |   if (!file) return;
+767 |   try {
+768 |     const added = await importRecords(await file.text());
+769 |     rankStatus(added ? `${fmt(added)}件の記録を読み込みました` : '新しい記録はありませんでした');
+770 |     await renderRanking();
+771 |   } catch (e) {
+772 |     rankStatus(e instanceof Error && e.message ? e.message : '読み込めませんでした', true);
+773 |   }
+774 | });
+775 | $('retry').addEventListener('click', () => handlers.retry());
+776 | $('new-seed').addEventListener('click', () => handlers.newSeed());
+777 | $('to-menu').addEventListener('click', goMenu);
+778 | ui.undo.addEventListener('click', undo);
+779 | // 押した瞬間に効かせる
+780 | ui.fast.addEventListener('pointerdown', (e) => {
+781 |   e.preventDefault();
+782 |   startFastForward();
+783 | });
+784 | ui.resultUndo.addEventListener('click', undo);
+785 | 
 ```
 
 各ボタンが押されたときの処理を登録する。`addEventListener('click', 関数)`。早送りだけは、指を離すのを待たず押した瞬間に効くよう `pointerdown` にしている。
 
-**L785–802**
+**L786–803**
 
 ```ts
-785 | for (const b of $('opt-scheme').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-786 |   b.addEventListener('click', () => {
-787 |     options = { ...options, controlScheme: b.dataset.value as Options['controlScheme'] };
-788 |     applyOptions();
-789 |   });
-790 | }
-791 | for (const b of $('opt-spawn-col').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-792 |   b.addEventListener('click', () => {
-793 |     options = { ...options, spawnCol: b.dataset.value as Options['spawnCol'] };
-794 |     applyOptions();
-795 |   });
-796 | }
-797 | for (const b of $('opt-spawn-rot').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-798 |   b.addEventListener('click', () => {
-799 |     options = { ...options, spawnRot: b.dataset.value as Options['spawnRot'] };
-800 |     applyOptions();
-801 |   });
-802 | }
+786 | for (const b of $('opt-scheme').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+787 |   b.addEventListener('click', () => {
+788 |     options = { ...options, controlScheme: b.dataset.value as Options['controlScheme'] };
+789 |     applyOptions();
+790 |   });
+791 | }
+792 | for (const b of $('opt-spawn-col').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+793 |   b.addEventListener('click', () => {
+794 |     options = { ...options, spawnCol: b.dataset.value as Options['spawnCol'] };
+795 |     applyOptions();
+796 |   });
+797 | }
+798 | for (const b of $('opt-spawn-rot').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+799 |   b.addEventListener('click', () => {
+800 |     options = { ...options, spawnRot: b.dataset.value as Options['spawnRot'] };
+801 |     applyOptions();
+802 |   });
+803 | }
 ```
 
 オプションの操作方式・次のペアの列・子ぷよの向きのボタン。押されたら、そのボタンの値で設定を更新して反映する。
 
 
-**L803–812**
+**L804–813**
 
 ```ts
-803 | for (const b of $('opt-touch').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-804 |   b.addEventListener('click', () => {
-805 |     options = { ...options, touchScheme: b.dataset.value as Options['touchScheme'] };
-806 |     applyOptions();
-807 |   });
-808 | }
-809 | $<HTMLInputElement>('opt-step').addEventListener('input', (e) => {
-810 |   options = { ...options, columnStep: Number((e.target as HTMLInputElement).value) };
-811 |   applyOptions();
-812 | });
+804 | for (const b of $('opt-touch').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+805 |   b.addEventListener('click', () => {
+806 |     options = { ...options, touchScheme: b.dataset.value as Options['touchScheme'] };
+807 |     applyOptions();
+808 |   });
+809 | }
+810 | $<HTMLInputElement>('opt-step').addEventListener('input', (e) => {
+811 |   options = { ...options, columnStep: Number((e.target as HTMLInputElement).value) };
+812 |   applyOptions();
+813 | });
 ```
 
 タッチ操作（片手／両手）のボタンと、両手モードで1列動かす距離のスライダー。作り方は上と同じ。
 
-**L813–826**
+**L814–827**
 
 ```ts
-813 | $<HTMLInputElement>('opt-flick').addEventListener('input', (e) => {
-814 |   options = { ...options, flickThreshold: Number((e.target as HTMLInputElement).value) };
-815 |   applyOptions();
-816 | });
-817 | $<HTMLInputElement>('opt-speed').addEventListener('input', (e) => {
-818 |   options = { ...options, chainSpeed: Number((e.target as HTMLInputElement).value) };
-819 |   applyOptions();
-820 | });
-821 | $<HTMLInputElement>('opt-volume').addEventListener('input', (e) => {
-822 |   options = { ...options, sfxVolume: Number((e.target as HTMLInputElement).value) };
-823 |   applyOptions();
-824 |   sound.unlock();
-825 |   sound.pop(3);
-826 | });
+814 | $<HTMLInputElement>('opt-flick').addEventListener('input', (e) => {
+815 |   options = { ...options, flickThreshold: Number((e.target as HTMLInputElement).value) };
+816 |   applyOptions();
+817 | });
+818 | $<HTMLInputElement>('opt-speed').addEventListener('input', (e) => {
+819 |   options = { ...options, chainSpeed: Number((e.target as HTMLInputElement).value) };
+820 |   applyOptions();
+821 | });
+822 | $<HTMLInputElement>('opt-volume').addEventListener('input', (e) => {
+823 |   options = { ...options, sfxVolume: Number((e.target as HTMLInputElement).value) };
+824 |   applyOptions();
+825 |   sound.unlock();
+826 |   sound.pop(3);
+827 | });
 ```
 
 スライダー。`input` イベントは、つまみを動かしている最中にも何度も届く。
@@ -1343,39 +1345,39 @@ HTML 要素の `hidden` を true にすると非表示になる。メニュー�
 
 ## 記録の全削除（2回押し）
 
-**L827–845**
+**L828–846**
 
 ```ts
-827 | const clearBtn = $<HTMLButtonElement>('clear-records');
-828 | clearBtn.addEventListener('click', async () => {
-829 |   if (clearBtn.dataset.armed === 'true') {
-830 |     clearBtn.dataset.armed = 'false';
-831 |     clearBtn.textContent = await clearRecords().then(
-832 |       () => '削除しました',
-833 |       () => '削除できませんでした',
-834 |     );
-835 |     return;
-836 |   }
-837 |   clearBtn.dataset.armed = 'true';
-838 |   clearBtn.textContent = 'もう一度押すと削除';
-839 |   window.setTimeout(() => {
-840 |     if (clearBtn.dataset.armed !== 'true') return;
-841 |     clearBtn.dataset.armed = 'false';
-842 |     clearBtn.textContent = '記録をすべて削除';
-843 |   }, 3000);
-844 | });
-845 | 
+828 | const clearBtn = $<HTMLButtonElement>('clear-records');
+829 | clearBtn.addEventListener('click', async () => {
+830 |   if (clearBtn.dataset.armed === 'true') {
+831 |     clearBtn.dataset.armed = 'false';
+832 |     clearBtn.textContent = await clearRecords().then(
+833 |       () => '削除しました',
+834 |       () => '削除できませんでした',
+835 |     );
+836 |     return;
+837 |   }
+838 |   clearBtn.dataset.armed = 'true';
+839 |   clearBtn.textContent = 'もう一度押すと削除';
+840 |   window.setTimeout(() => {
+841 |     if (clearBtn.dataset.armed !== 'true') return;
+842 |     clearBtn.dataset.armed = 'false';
+843 |     clearBtn.textContent = '記録をすべて削除';
+844 |   }, 3000);
+845 | });
+846 | 
 ```
 
 記録を読み終わるまで待つので、削除も `async` で行う。
 うっかり消さないよう、1回目は「もう一度押すと削除」に変わるだけ。3秒以内にもう一度押すと削除する。
 `dataset.armed` は HTML の `data-armed` 属性。押せる状態かどうかを要素自体に覚えさせ、CSS でも見た目を変えている。
 
-**L846–847**
+**L847–848**
 
 ```ts
-846 | new ResizeObserver(() => renderer.resize()).observe($('stage'));
-847 | 
+847 | new ResizeObserver(() => renderer.resize()).observe($('stage'));
+848 | 
 ```
 
 `ResizeObserver` … 指定した要素の大きさが変わったら知らせてくれる仕組み。盤面のエリアの大きさが変わるたびにレイアウトを計算し直す。
@@ -1384,40 +1386,40 @@ HTML 要素の `hidden` を true にすると非表示になる。メニュー�
 
 一度ページを開くと、ブラウザが **Service Worker**（ページとは別に裏で動く小さなプログラム）を登録し、ゲームに必要なファイルを端末に保存する。次からはネットにつながっていなくても、保存したファイルで遊べる。Service Worker 本体（`sw.js`）はビルドの道具（vite-plugin-pwa）が自動で作る。設定は `vite.config.ts`。
 
-**L848–861**
+**L849–862**
 
 ```ts
-848 | // ---------- オフライン対応（PWA） ----------
-849 | // 新しい版が届いても、遊んでいる途中では切り替えない。メニュー画面に戻ったときに再読み込みして切り替える
-850 | let updateReady = false;
-851 | const updateSW = registerSW({
-852 |   onNeedRefresh() {
-853 |     updateReady = true;
-854 |     applyUpdateIfIdle();
-855 |   },
-856 | });
-857 | 
-858 | function applyUpdateIfIdle(): void {
-859 |   if (updateReady && mode === 'menu') void updateSW(true);
-860 | }
-861 | 
+849 | // ---------- オフライン対応（PWA） ----------
+850 | // 新しい版が届いても、遊んでいる途中では切り替えない。メニュー画面に戻ったときに再読み込みして切り替える
+851 | let updateReady = false;
+852 | const updateSW = registerSW({
+853 |   onNeedRefresh() {
+854 |     updateReady = true;
+855 |     applyUpdateIfIdle();
+856 |   },
+857 | });
+858 | 
+859 | function applyUpdateIfIdle(): void {
+860 |   if (updateReady && mode === 'menu') void updateSW(true);
+861 | }
+862 | 
 ```
 
-- L851–856: `registerSW` で Service Worker を登録する。新しい版（ゲームを更新して公開し直したもの）が見つかると `onNeedRefresh` が呼ばれる。
-- L850, L853: 新しい版が届いたことを覚えておく。
-- L858–860: `applyUpdateIfIdle()` … メニュー画面にいるときだけ、新しい版に切り替える。`updateSW(true)` は新しい Service Worker を有効にしてページを再読み込みする。遊んでいる途中に再読み込みされるとタイムも盤面も消えてしまうので、プレイ中は待って、メニューに戻ったとき（`goMenu`）に切り替える。
+- L852–857: `registerSW` で Service Worker を登録する。新しい版（ゲームを更新して公開し直したもの）が見つかると `onNeedRefresh` が呼ばれる。
+- L851, L854: 新しい版が届いたことを覚えておく。
+- L859–861: `applyUpdateIfIdle()` … メニュー画面にいるときだけ、新しい版に切り替える。`updateSW(true)` は新しい Service Worker を有効にしてページを再読み込みする。遊んでいる途中に再読み込みされるとタイムも盤面も消えてしまうので、プレイ中は待って、メニューに戻ったとき（`goMenu`）に切り替える。
 - `void` … 「戻り値（Promise）は待たない」ことをはっきり書くための印。
 
 ## 起動
 
-**L862–866**
+**L863–867**
 
 ```ts
-862 | // ---------- 起動 ----------
-863 | renderTargets();
-864 | applyOptions();
-865 | showOverlay('menu');
-866 | requestAnimationFrame(frame);
+863 | // ---------- 起動 ----------
+864 | renderTargets();
+865 | applyOptions();
+866 | showOverlay('menu');
+867 | requestAnimationFrame(frame);
 ```
 
 ページを開いたときに1回だけ実行される部分。目標点のボタンを作り、オプションを反映し、メニューを開き、メインループを始める。

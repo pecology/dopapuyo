@@ -13,7 +13,7 @@
 
 ```ts
   1 | import { describe, expect, it } from 'vitest';
-  2 | import { LINK_DOWN, LINK_RIGHT, LINK_UP, findFusions, linkMask } from '../src/core/bonds';
+  2 | import { bondKey, findFusions, splitGroups } from '../src/core/bonds';
   3 | import { resolveChain } from '../src/core/chain';
   4 | import { advanceClock } from '../src/core/clock';
   5 | import { Field, clampPlacement } from '../src/core/field';
@@ -23,7 +23,7 @@
   9 | import { CONFIG } from '../src/config';
  10 | import { parseBackup, parseLegacy, parseRun } from '../src/records';
  11 | import { bestSteps, timeTicks } from '../src/render/history';
- 12 | import { OVERHANG, crystalOutline, seeded, shatter, type Point } from '../src/render/shapes';
+ 12 | import { OVERHANG, crystalCore, crystalOutline, inset, seeded, shatter, type Point } from '../src/render/shapes';
  13 | 
 ```
 
@@ -425,6 +425,7 @@ Vitest のテスト用関数と、テストしたい関数を読み込む。`../
 
 窒息からは戻せて、戻すと終了状態が解除され盤面が置く前の高さに戻ること。クリアからは戻せないこと。
 - `Array(10).fill(0).map((_, i) => i % 2)` … 0と1を交互に10個並べる（つながって消えないように）。
+
 ## タイムの止まり方
 
 **L240–271**
@@ -471,73 +472,74 @@ Vitest のテスト用関数と、テストしたい関数を読み込む。`../
 
 ## 同じ色のつながり
 
-**L272–297**
+**L272–298**
 
 ```ts
 272 | describe('bonds', () => {
-273 |   it('links same-colored neighbors but not the hidden 13th row', () => {
-274 |     const f = Field.fromRows(['1.....', '00....']);
-275 |     expect(linkMask(f, 0, 0)).toBe(LINK_RIGHT);
-276 |     f.cols[2] = Array(13).fill(3);
-277 |     expect(linkMask(f, 2, 11)).toBe(LINK_DOWN);
-278 |     expect(linkMask(f, 2, 0)).toBe(LINK_UP);
-279 |     expect(linkMask(f, 2, 12)).toBe(0);
-280 |   });
-281 | 
-282 |   it('finds the new bond and spreads over the whole group', () => {
-283 |     const f = Field.fromRows(['000...']);
-284 |     const groups = findFusions(f, [{ x: 2, color: 0, fromY: 5, toY: 0 } as never], true);
-285 |     expect(groups).toHaveLength(1);
-286 |     expect(groups[0].bonds).toEqual([{ x: 2, y: 0, px: 1, py: 0 }]);
-287 |     expect(groups[0].cells.find((c) => c.x === 0)?.dist).toBe(1);
-288 |   });
-289 | 
-290 |   it('ignores neighbors that fell together in a chain', () => {
-291 |     const f = Field.fromRows(['00....']);
-292 |     const moves = [0, 1].map((x) => ({ x, color: 0, fromY: 2, toY: 0 }) as never);
-293 |     expect(findFusions(f, moves, false)).toHaveLength(0);
-294 |     expect(findFusions(f, moves, true)).toHaveLength(1);
-295 |   });
-296 | });
-297 | 
+273 |   it('splits the field into groups without the hidden 13th row', () => {
+274 |     const f = Field.fromRows(['01....', '00....']);
+275 |     f.cols[2] = Array(13).fill(3);
+276 |     const sizes = () => splitGroups(f).map((g) => [g.color, g.cells.length]);
+277 |     expect(sizes()).toEqual([[0, 3], [1, 1], [3, 12]]); // prettier-ignore
+278 |     // まだ噛み合っていないつながりは切り離す
+279 |     const cut = new Set([bondKey({ x: 1, y: 0 }, { x: 0, y: 0 })]);
+280 |     expect(splitGroups(f, undefined, cut).filter((g) => g.color === 0).map((g) => g.cells.length)).toEqual([2, 1]); // prettier-ignore
+281 |   });
+282 | 
+283 |   it('finds the new bond and the whole group around it', () => {
+284 |     const f = Field.fromRows(['000...']);
+285 |     const groups = findFusions(f, [{ x: 2, color: 0, fromY: 5, toY: 0 } as never], true);
+286 |     expect(groups).toHaveLength(1);
+287 |     expect(groups[0].bonds).toEqual([{ x: 2, y: 0, px: 1, py: 0 }]);
+288 |     expect(groups[0].cells).toHaveLength(3);
+289 |   });
+290 | 
+291 |   it('ignores neighbors that fell together in a chain', () => {
+292 |     const f = Field.fromRows(['00....']);
+293 |     const moves = [0, 1].map((x) => ({ x, color: 0, fromY: 2, toY: 0 }) as never);
+294 |     expect(findFusions(f, moves, false)).toHaveLength(0);
+295 |     expect(findFusions(f, moves, true)).toHaveLength(1);
+296 |   });
+297 | });
+298 | 
 ```
 
-- 隣の同じ色とつながり、画面の外の13段目とはつながらないか。
-- 新しくできたつながりだけが見つかり、かたまり全体と距離が求まるか。
+- 盤面を正しくかたまりに分けられるか。画面の外の13段目は含めず、まだ噛み合っていないつながりは切り離せるか。
+- 新しくできたつながりと、それを含むかたまり全体が見つかるか。
 - 一緒に落ちてきた隣どうしは、連鎖の落下では数えず、置いたときは数えるか。
 
 ## 記録の引っ越しと読み込み
 
-**L298–324**
+**L299–325**
 
 ```ts
-298 | describe('records', () => {
-299 |   const run = { timeMs: 61234, seed: 5, maxChain: 9, moves: 40, undos: 1, date: '2026-12-01T10:00:00.000Z', controlScheme: 'arrow' };
-300 | 
-301 |   it('reads the old localStorage records once each', () => {
-302 |     const other = { ...run, seed: 6, timeMs: 70000, undos: undefined };
-303 |     const json = JSON.stringify({
-304 |       top: { 'default|100000': [run], '150|8|300000': [other] },
-305 |       seedBest: { 'default|100000|5': run, '150|8|300000|6': other },
-306 |     });
-307 |     expect(parseLegacy(json, 3)).toEqual([
-308 |       { ...run, target: 100000, rule: 3, sig: 'default' },
-309 |       { ...other, undos: 0, target: 300000, rule: 3, sig: '150|8' },
-310 |     ]);
-311 |     expect(parseLegacy(null, 3)).toEqual([]);
-312 |     expect(parseLegacy('壊れたデータ', 3)).toEqual([]);
-313 |   });
-314 | 
-315 |   it('rejects files that are not a backup and skips broken rows', () => {
-316 |     const good = { ...run, target: 100000, rule: 4, sig: 'default' };
-317 |     expect(parseBackup(JSON.stringify({ app: 'dopapuyo', records: [good, { ...good, timeMs: 'x' }, null] }))).toEqual([good]);
-318 |     expect(() => parseBackup('{}')).toThrow();
-319 |     expect(() => parseBackup('null')).toThrow();
-320 |     expect(() => parseBackup('こんにちは')).toThrow();
-321 |     expect(parseRun({ ...good, date: 'いつか' })).toBeNull();
-322 |   });
-323 | });
-324 | 
+299 | describe('records', () => {
+300 |   const run = { timeMs: 61234, seed: 5, maxChain: 9, moves: 40, undos: 1, date: '2026-12-01T10:00:00.000Z', controlScheme: 'arrow' };
+301 | 
+302 |   it('reads the old localStorage records once each', () => {
+303 |     const other = { ...run, seed: 6, timeMs: 70000, undos: undefined };
+304 |     const json = JSON.stringify({
+305 |       top: { 'default|100000': [run], '150|8|300000': [other] },
+306 |       seedBest: { 'default|100000|5': run, '150|8|300000|6': other },
+307 |     });
+308 |     expect(parseLegacy(json, 3)).toEqual([
+309 |       { ...run, target: 100000, rule: 3, sig: 'default' },
+310 |       { ...other, undos: 0, target: 300000, rule: 3, sig: '150|8' },
+311 |     ]);
+312 |     expect(parseLegacy(null, 3)).toEqual([]);
+313 |     expect(parseLegacy('壊れたデータ', 3)).toEqual([]);
+314 |   });
+315 | 
+316 |   it('rejects files that are not a backup and skips broken rows', () => {
+317 |     const good = { ...run, target: 100000, rule: 4, sig: 'default' };
+318 |     expect(parseBackup(JSON.stringify({ app: 'dopapuyo', records: [good, { ...good, timeMs: 'x' }, null] }))).toEqual([good]);
+319 |     expect(() => parseBackup('{}')).toThrow();
+320 |     expect(() => parseBackup('null')).toThrow();
+321 |     expect(() => parseBackup('こんにちは')).toThrow();
+322 |     expect(parseRun({ ...good, date: 'いつか' })).toBeNull();
+323 |   });
+324 | });
+325 | 
 ```
 
 - 以前 localStorage に保存した記録を、重複なく取り出せるか。設定の署名に `|` が入っていても、目標点を正しく分けられるか。
@@ -545,28 +547,28 @@ Vitest のテスト用関数と、テストしたい関数を読み込む。`../
 
 ## 記録のグラフ
 
-**L325–343**
+**L326–344**
 
 ```ts
-325 | describe('history chart', () => {
-326 |   it('keeps only the runs that beat the previous best', () => {
-327 |     const runs = [90, 95, 80, 80, 85, 70].map((timeMs) => ({ timeMs, date: '' }));
-328 |     expect(bestSteps(runs).map((r) => r.timeMs)).toEqual([90, 80, 70]);
-329 |     expect(bestSteps([])).toEqual([]);
-330 |   });
-331 | 
-332 |   it('covers the whole range with round ticks', () => {
-333 |     for (const [min, max] of [[61234, 61234], [60000, 125000], [500, 40_000_000]]) {
-334 |       const ticks = timeTicks(min, max);
-335 |       expect(ticks[0]).toBeLessThanOrEqual(min);
-336 |       expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(max);
-337 |       expect(ticks.length).toBeGreaterThan(1);
-338 |       expect(ticks.length).toBeLessThanOrEqual(8);
-339 |       for (const t of ticks) expect(t % 1000).toBe(0);
-340 |     }
-341 |   });
-342 | });
-343 | 
+326 | describe('history chart', () => {
+327 |   it('keeps only the runs that beat the previous best', () => {
+328 |     const runs = [90, 95, 80, 80, 85, 70].map((timeMs) => ({ timeMs, date: '' }));
+329 |     expect(bestSteps(runs).map((r) => r.timeMs)).toEqual([90, 80, 70]);
+330 |     expect(bestSteps([])).toEqual([]);
+331 |   });
+332 | 
+333 |   it('covers the whole range with round ticks', () => {
+334 |     for (const [min, max] of [[61234, 61234], [60000, 125000], [500, 40_000_000]]) {
+335 |       const ticks = timeTicks(min, max);
+336 |       expect(ticks[0]).toBeLessThanOrEqual(min);
+337 |       expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(max);
+338 |       expect(ticks.length).toBeGreaterThan(1);
+339 |       expect(ticks.length).toBeLessThanOrEqual(8);
+340 |       for (const t of ticks) expect(t % 1000).toBe(0);
+341 |     }
+342 |   });
+343 | });
+344 | 
 ```
 
 - 自己ベストを更新した記録だけを取り出すか（同じタイムは更新に数えない）。
@@ -574,42 +576,85 @@ Vitest のテスト用関数と、テストしたい関数を読み込む。`../
 
 ## 結晶とガラスの形
 
-**L344–374**
+**L345–416**
 
 ```ts
-344 | describe('crystal and glass shapes', () => {
-345 |   const area = (ps: Point[]) =>
-346 |     ps.reduce((sum, [x, y], i) => sum + x * ps[(i + 1) % ps.length][1] - ps[(i + 1) % ps.length][0] * y, 0) / 2;
-347 | 
-348 |   it('makes a different crystal each time, never reaching past the overhang', () => {
-349 |     const shapes = new Set<string>();
-350 |     for (let mask = 1; mask < 16; mask++) {
-351 |       for (let seed = 0; seed < 50; seed++) {
-352 |         const { points, seam } = crystalOutline(mask, seeded(seed));
-353 |         shapes.add(JSON.stringify(points));
-354 |         expect(Math.max(...points.flat().map(Math.abs))).toBeLessThanOrEqual(0.5 + OVERHANG);
-355 |         expect(area(points)).toBeGreaterThan(0.3);
-356 |         // つながっている向きの数だけ継ぎ目がある
-357 |         expect(seam.filter(Boolean).length).toBe(mask.toString(2).replace(/0/g, '').length);
-358 |       }
-359 |     }
-360 |     expect(shapes.size).toBe(15 * 50);
-361 |     expect(crystalOutline(5, seeded(1))).toEqual(crystalOutline(5, seeded(1)));
-362 |   });
-363 | 
-364 |   it('breaks a gem into pieces that add up to the whole', () => {
-365 |     for (let seed = 0; seed < 200; seed++) {
-366 |       const pieces = shatter(seeded(seed));
-367 |       expect(pieces.length).toBeGreaterThanOrEqual(14);
-368 |       const total = pieces.reduce((sum, p) => sum + area(p), 0);
-369 |       expect(total).toBeGreaterThan(0.45);
-370 |       expect(total).toBeLessThan(Math.PI * 0.46 * 0.46);
-371 |       for (const p of pieces) expect(area(p)).toBeGreaterThan(0);
-372 |     }
-373 |   });
-374 | });
+345 | describe('crystal and glass shapes', () => {
+346 |   const area = (ps: Point[]) =>
+347 |     ps.reduce((sum, [x, y], i) => sum + x * ps[(i + 1) % ps.length][1] - ps[(i + 1) % ps.length][0] * y, 0) / 2;
+348 | 
+349 |   it('wraps the whole group in one uneven outline', () => {
+350 |     const groups: Point[][] = [
+351 |       [[0, 0]],
+352 |       [[0, 0], [1, 0]],
+353 |       [[0, 0], [0, 1], [1, 1]],
+354 |       [[0, 0], [1, 0], [0, 1], [1, 1]],
+355 |     ]; // prettier-ignore
+356 |     for (const cells of groups) {
+357 |       const shapes = new Set<string>();
+358 |       for (let seed = 0; seed < 50; seed++) {
+359 |         const loops = crystalOutline(cells, seeded(seed));
+360 |         expect(loops).toHaveLength(1);
+361 |         shapes.add(JSON.stringify(loops));
+362 |         for (const [x, y] of loops[0]) {
+363 |           const out = Math.min(...cells.map((c) => Math.max(Math.abs(x - c[0]), Math.abs(y - c[1]))));
+364 |           expect(out).toBeLessThanOrEqual(0.5 + OVERHANG + 1e-9);
+365 |         }
+366 |         expect(area(loops[0]) / cells.length).toBeGreaterThan(0.62);
+367 |         expect(area(loops[0]) / cells.length).toBeLessThan(1);
+368 |       }
+369 |       expect(shapes.size).toBe(50);
+370 |     }
+371 |   });
+372 | 
+373 |   it('cuts straight into the inner corner of an L', () => {
+374 |     const L: Point[] = [[0, 0], [0, 1], [1, 1]]; // prettier-ignore
+375 |     for (let seed = 0; seed < 50; seed++) {
+376 |       const [points] = crystalOutline(L, seeded(seed));
+377 |       // くぼみの角は必ず同じ1点で、空いているマスの中には何も突き出さない
+378 |       expect(points.some(([x, y]) => Math.abs(x - 0.45) < 1e-9 && Math.abs(y - 0.55) < 1e-9)).toBe(true);
+379 |       expect(points.some(([x, y]) => x > 0.5 && y < 0.5)).toBe(false);
+380 |       // 縁の内側の形も、つぶれたり裏返ったりしない
+381 |       const inner = inset(points, 0.11);
+382 |       expect(area(inner)).toBeGreaterThan(area(points) * 0.5);
+383 |       expect(area(inner)).toBeLessThan(area(points));
+384 |     }
+385 |   });
+386 | 
+387 |   it('keeps holes and corner-only contacts separate', () => {
+388 |     const ring: Point[] = [[0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [0, 2], [1, 2], [2, 2]]; // prettier-ignore
+389 |     expect(crystalOutline(ring, seeded(1)).map((l) => Math.sign(area(l))).sort()).toEqual([-1, 1]); // prettier-ignore
+390 |     // 角だけで接する2マスを含む形も、1本の外周でたどれる
+391 |     const bent: Point[] = [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [0, 2], [1, 2]]; // prettier-ignore
+392 |     expect(crystalOutline(bent, seeded(1))).toHaveLength(1);
+393 |   });
+394 | 
+395 |   it('puts the core at the centroid, or on the nearest cell when that is outside', () => {
+396 |     expect(crystalCore([[0, 0], [1, 0]])).toEqual([0.5, 0]); // prettier-ignore
+397 |     expect(crystalCore([[0, 0], [1, 0], [2, 0]])).toEqual([1, 0]); // prettier-ignore
+398 |     const cup: Point[] = [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2], [2, 1], [2, 0]]; // prettier-ignore
+399 |     const [cupX, cupY] = crystalCore(cup, 0.25);
+400 |     expect(cup.some((c) => Math.abs(c[0] - cupX) <= 0.5 && Math.abs(c[1] - cupY) <= 0.25 + 1e-9)).toBe(true);
+401 |     // L字では、中央の面がくぼみに入らない所まで寄せる
+402 |     const [x, y] = crystalCore([[0, 0], [0, 1], [1, 1]], 0.28); // prettier-ignore
+403 |     expect(x + 0.28 <= 0.5 + 1e-9 || y - 0.28 >= 0.5 - 1e-9).toBe(true);
+404 |   });
+405 | 
+406 |   it('breaks a gem into pieces that add up to the whole', () => {
+407 |     for (let seed = 0; seed < 200; seed++) {
+408 |       const pieces = shatter(seeded(seed));
+409 |       expect(pieces.length).toBeGreaterThanOrEqual(14);
+410 |       const total = pieces.reduce((sum, p) => sum + area(p), 0);
+411 |       expect(total).toBeGreaterThan(0.45);
+412 |       expect(total).toBeLessThan(Math.PI * 0.46 * 0.46);
+413 |       for (const p of pieces) expect(area(p)).toBeGreaterThan(0);
+414 |     }
+415 |   });
+416 | });
 ```
 
-- 結晶の形が毎回違い、はみ出しが決めた長さに収まり、小さくなりすぎないか。同じ種なら同じ形か。
-- 割れた破片を全部合わせると、元の宝石とほぼ同じ大きさか。`area` は、点の並びから面積を求める計算。
+- かたまりを1つの外形で包めるか。L字のくぼみに何も突き出さず、縁の内側の形がつぶれないか。形が毎回違い、はみ出しが決めた長さに収まり、大きさがマスの数に見合うか。`area` は、点の並びから面積を求める計算。
+- 穴のある形では外周と穴の2つの線に、角だけで接する所のある形でも1つの外周になるか。
+- 中央の面が重心に来るか。重心が外に出る形では、近いマスの中心になるか。
+- 割れた破片を全部合わせると、元の宝石とほぼ同じ大きさか。
 

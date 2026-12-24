@@ -174,7 +174,7 @@
  87 |   private image(color: Color): string {
  88 |     let url = this.images.get(color);
  89 |     if (!url) {
- 90 |       url = gemSprite(color, 48).toDataURL();
+ 90 |       url = gemSprite(color, 48).image.toDataURL();
  91 |       this.images.set(color, url);
  92 |     }
  93 |     return url;

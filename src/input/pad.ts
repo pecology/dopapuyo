@@ -87,7 +87,7 @@ export class ButtonPad {
   private image(color: Color): string {
     let url = this.images.get(color);
     if (!url) {
-      url = gemSprite(color, 48).toDataURL();
+      url = gemSprite(color, 48).image.toDataURL();
       this.images.set(color, url);
     }
     return url;

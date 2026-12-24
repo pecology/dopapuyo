@@ -68,7 +68,7 @@ src/
     field.ts         盤面・設置・13/14段目・重力
     chain.ts         連鎖の解決
     scoring.ts       得点計算
-    bonds.ts         同じ色のつながり（結晶になる演出用）
+    bonds.ts         同じ色のかたまり（1つの結晶として描くため）
     clock.ts         1手の時計（連鎖中はタイムを止める）
     game.ts          1手ごとの進行とアニメーション時間
   render/            Canvas 描画（宝石・エフェクト）

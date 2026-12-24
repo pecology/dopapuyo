@@ -687,7 +687,8 @@ input[type='range'] {
   position: absolute;
   left: 50%;
   top: 50%;
-  background: center / contain no-repeat;
+  /* 絵の周りには光のにじむ余白があるので、その分だけ大きく敷く */
+  background: center / 132% no-repeat;
   transform: translate(-50%, -50%);
 }
 

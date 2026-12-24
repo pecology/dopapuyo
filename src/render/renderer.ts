@@ -1,18 +1,18 @@
 import { COLS, CONFIG, DEATH_COL, VISIBLE_ROWS } from '../config';
-import { LINK_DOWN, LINK_LEFT, LINK_RIGHT, LINK_UP, linkMask, type Bond, type FusedGroup } from '../core/bonds';
+import { bondKey, splitGroups, type Bond, type Cell, type FusedGroup } from '../core/bonds';
 import type { ChainStep } from '../core/chain';
 import type { TurnClock } from '../core/clock';
 import { CHILD_DX, Field, clampPlacement, type Move, type Rotation } from '../core/field';
 import type { TurnResult } from '../core/game';
 import type { Pair } from '../core/tsumo';
 import {
-  CRYSTAL_SCALE,
   CRYSTAL_VARIANTS,
   clearGemCache,
   crystalSprite,
   drawSparkle,
   gemSprite,
   gemStyle,
+  type Crystal,
 } from './gems';
 import { centroid, shatter, type Point } from './shapes';
 
@@ -88,8 +88,6 @@ const NEEDLE_MS = 45;
 const CRACK = 0.35;
 /** 破片の数の上限。大連鎖でも重くならないよう、古いものから消す */
 const MAX_PARTICLES = 500;
-/** 光が塊の中を1マス伝わる時間 */
-const FUSE_WAVE_MS = 35;
 
 /** 盤面の上の操作ペア表示エリア（軸ぷよは常に中段） */
 const SPAWN_ROWS = 3;
@@ -112,12 +110,10 @@ export class Renderer {
   private particles: Particle[] = [];
   private popups: Popup[] = [];
   private fusions: Fusion[] = [];
-  /** マスごとの結晶の形。固まるたびに乱数で選び直す */
+  /** マスごとに覚えておく結晶の形の番号。かたまりの形には、その最初のマスの番号を使う */
   private variants = new Map<number, number>();
   /** 消えているマスのひびの入り方。砕けた破片と同じ形 */
   private cracks = new Map<number, Point[][]>();
-  /** 全マスを描いた後に重ねる絵 */
-  private later: (() => void)[] = [];
   private shakeUntil = 0;
   private shakeAmp = 0;
   private flashUntil = 0;
@@ -267,6 +263,12 @@ export class Renderer {
     }
   }
 
+  /** 連鎖の落下が終わった。落ちたかたまりが同じ形のままでいるよう、形の番号も一緒に動かす */
+  onLand(moves: Move[]): void {
+    const moved = moves.map((m) => [key(m.x, m.toY), this.variant(key(m.x, m.fromY))] as const);
+    for (const [k, v] of moved) this.variants.set(k, v);
+  }
+
   /** 同じ色がつながって結晶になった。塊が大きいほど派手に */
   onFuse(group: FusedGroup, now: number): void {
     const s = this.s;
@@ -348,7 +350,7 @@ export class Renderer {
     const g = this.g;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, this.w, this.h);
-    this.fusions = this.fusions.filter((f) => now - f.born < FUSE_SNAP_MS + FUSE_GLOW_MS + 12 * FUSE_WAVE_MS);
+    this.fusions = this.fusions.filter((f) => now - f.born < FUSE_SNAP_MS + FUSE_GLOW_MS);
 
     let ox = 0;
     let oy = 0;
@@ -441,68 +443,72 @@ export class Renderer {
     g.setLineDash([]);
   }
 
-  private drawGem(color: number, px: number, py: number, scale = 1, alpha = 1, mask = 0, variant = 0): void {
-    const s = this.s;
-    const size = Math.round(s * this.dpr);
+  /** 1個だけのぷよ。(px, py) はマスの左上 */
+  private drawGem(color: number, px: number, py: number, scale = 1, alpha = 1): void {
+    this.drawCrystal(gemSprite(color, Math.round(this.s * this.dpr)), px, py, scale, alpha);
+  }
+
+  /** (px, py) は、かたまりの一番左の列・一番上の段のマスの左上 */
+  private drawCrystal(c: Crystal, px: number, py: number, scale = 1, alpha = 1, s = this.s): void {
     const g = this.g;
+    const w = (c.cols + c.margin * 2) * s;
+    const h = (c.rows + c.margin * 2) * s;
     if (alpha !== 1) g.globalAlpha = alpha;
-    // つながっていなければ丸い宝石、つながっていればマスからはみ出す結晶
-    const sprite = mask ? crystalSprite(color, mask, variant, size) : gemSprite(color, size);
-    const d = s * scale * (mask ? CRYSTAL_SCALE : 1);
-    g.drawImage(sprite, px + (s - d) / 2, py + (s - d) / 2, d, d);
+    g.drawImage(
+      c.image,
+      px - c.margin * s + (w * (1 - scale)) / 2,
+      py - c.margin * s + (h * (1 - scale)) / 2,
+      w * scale,
+      h * scale,
+    );
     if (alpha !== 1) g.globalAlpha = 1;
+  }
+
+  /** つながったかたまりを1つの結晶として描く。dx, dy は本来の位置からのずれ（px） */
+  private drawGroup(color: number, cells: Cell[], dx = 0, dy = 0, alpha = 1): void {
+    const left = Math.min(...cells.map((c) => c.x));
+    const top = Math.max(...cells.map((c) => c.y));
+    const size = Math.round(this.s * this.dpr);
+    const shape = cells.map((c): Point => [c.x - left, top - c.y]);
+    const sprite =
+      cells.length === 1
+        ? gemSprite(color, size)
+        : crystalSprite(color, shape, this.variant(key(cells[0].x, cells[0].y)), size);
+    this.drawCrystal(sprite, this.cellX(left) + dx, this.cellY(top) + dy, 1, alpha);
   }
 
   private drawStatic(field: Field, now: number, skip = new Set<number>(), popping?: Map<number, number>): void {
     const skipped = (x: number, y: number) => skip.has(key(x, y));
-    // 噛み合う直前のマス: まだつながっていない向きと、相手から離れているずれ
-    const opening = new Map<number, { mask: number; dx: number; dy: number }>();
+    // 噛み合う直前: まだつながっていない継ぎ目と、動いてきたマスが相手から離れているずれ
+    const cut = new Set<string>();
+    const shift = new Map<number, { dx: number; dy: number }>();
     for (const f of this.fusions) {
       const t = (now - f.born) / FUSE_SNAP_MS;
       if (t >= 1) continue;
       const gap = this.s * 0.18 * (1 - t * t * t * t);
       for (const b of f.group.bonds) {
-        const dx = b.px - b.x;
-        const dy = b.py - b.y;
-        const [mine, theirs] =
-          dx > 0
-            ? [LINK_RIGHT, LINK_LEFT]
-            : dx < 0
-              ? [LINK_LEFT, LINK_RIGHT]
-              : dy < 0
-                ? [LINK_DOWN, LINK_UP]
-                : [LINK_UP, LINK_DOWN];
-        const o = opening.get(key(b.x, b.y)) ?? { mask: 0, dx: 0, dy: 0 };
-        opening.set(key(b.x, b.y), { mask: o.mask | mine, dx: o.dx - dx * gap, dy: o.dy + dy * gap });
-        const p = opening.get(key(b.px, b.py)) ?? { mask: 0, dx: 0, dy: 0 };
-        opening.set(key(b.px, b.py), { ...p, mask: p.mask | theirs });
+        cut.add(bondKey(b, { x: b.px, y: b.py }));
+        const o = shift.get(key(b.x, b.y)) ?? { dx: 0, dy: 0 };
+        shift.set(key(b.x, b.y), { dx: o.dx - (b.px - b.x) * gap, dy: o.dy + (b.py - b.y) * gap });
       }
     }
 
-    for (let x = 0; x < COLS; x++) {
-      const h = Math.min(field.height(x), VISIBLE_ROWS);
-      for (let y = 0; y < h; y++) {
-        const k = key(x, y);
-        if (skip.has(k)) continue;
-        const c = field.get(x, y)!;
-        const o = popping ? undefined : opening.get(k);
-        const px = this.cellX(x) + (o?.dx ?? 0);
-        const py = this.cellY(y) + (o?.dy ?? 0);
-        const mask = linkMask(field, x, y, skipped) & ~(o?.mask ?? 0);
-        const p = popping?.get(k);
-        if (p !== undefined) {
-          this.drawPopping(c, px, py, p, mask, k);
-          continue;
-        }
-        this.drawGem(c, px, py, 1, 1, mask, this.variant(k));
-        if (mask & LINK_RIGHT && mask & LINK_UP) this.drawCore(field, x, y, c, skipped);
-        // ときどき走るきらめき
-        const phase = ((x * 7.13 + y * 3.71 + c * 1.9) % 4.7) * 1000;
-        const t = (now + phase) % 4200;
-        if (t < 260) {
-          const a = Math.sin((t / 260) * Math.PI);
-          drawSparkle(this.g, px + this.s * 0.3, py + this.s * 0.28, this.s * 0.22, a * 0.9);
-        }
+    for (const { color, cells } of splitGroups(field, skipped, cut)) {
+      const first = cells[0];
+      const p = popping?.get(key(first.x, first.y));
+      if (p !== undefined) {
+        this.drawPopping(color, cells, p);
+        continue;
+      }
+      const o = cells.map((c) => shift.get(key(c.x, c.y))).find((v) => v) ?? { dx: 0, dy: 0 };
+      this.drawGroup(color, cells, o.dx, o.dy);
+      // ときどき走るきらめき
+      const phase = ((first.x * 7.13 + first.y * 3.71 + color * 1.9) % 4.7) * 1000;
+      const t = (now + phase) % 4200;
+      if (t < 260) {
+        const a = Math.sin((t / 260) * Math.PI);
+        const s = this.s;
+        drawSparkle(this.g, this.cellX(first.x) + s * 0.3, this.cellY(first.y) + s * 0.28, s * 0.22, a * 0.9);
       }
     }
     this.drawFusions(field, now, skipped, popping);
@@ -512,62 +518,33 @@ export class Renderer {
     return this.variants.get(k) ?? k % CRYSTAL_VARIANTS;
   }
 
-  /** 2×2 で固まったとき、4マスの真ん中にできるすき間を小さな結晶で埋める */
-  private drawCore(field: Field, x: number, y: number, c: number, skipped: (x: number, y: number) => boolean): void {
-    if (!(linkMask(field, x + 1, y, skipped) & LINK_UP) || !(linkMask(field, x, y + 1, skipped) & LINK_RIGHT)) return;
-    const g = this.g;
-    const cx = this.cellX(x + 1);
-    const cy = this.cellY(y);
-    const r = this.s * 0.16;
-    this.later.push(() => {
-      g.fillStyle = gemStyle(c).light;
-      g.beginPath();
-      g.moveTo(cx, cy - r);
-      g.lineTo(cx + r, cy);
-      g.lineTo(cx, cy + r);
-      g.lineTo(cx - r, cy);
-      g.closePath();
-      g.fill();
-    });
-  }
-
-  /** 噛み合った後の光: 塊の中を伝わる輝き、継ぎ目の閃光、結晶の針 */
+  /** 噛み合った後の光: かたまり全体の輝きと、継ぎ目から噴き出す結晶の針 */
   private drawFusions(
     field: Field,
     now: number,
     skipped: (x: number, y: number) => boolean,
     popping?: Map<number, number>,
   ): void {
-    // 隣のマスを描き終えてからでないと隠れるもの
-    for (const draw of this.later) draw();
-    this.later = [];
-
     const g = this.g;
     const s = this.s;
-    const gone = (x: number, y: number, c: number) =>
-      skipped(x, y) || popping?.has(key(x, y)) || y >= field.height(x) || field.get(x, y) !== c;
     g.save();
     g.globalCompositeOperation = 'lighter';
     for (const f of this.fusions) {
       const { color, cells, bonds } = f.group;
-      const power = Math.min(1, (cells.length - 1) / 4);
       const e = now - f.born - FUSE_SNAP_MS;
-      if (e < 0) continue;
-      for (const c of cells) {
-        const t = (e - c.dist * FUSE_WAVE_MS) / FUSE_GLOW_MS;
-        if (t < 0 || t >= 1 || gone(c.x, c.y, color)) continue;
-        const a = (1 - t) * (1 - t);
-        const mask = linkMask(field, c.x, c.y, skipped);
-        // 同じ絵を加算で重ねて、結晶そのものを内側から光らせる
-        const v = this.variant(key(c.x, c.y));
-        this.drawGem(color, this.cellX(c.x), this.cellY(c.y), 1, a, mask, v);
-        this.drawGem(color, this.cellX(c.x), this.cellY(c.y), 1, a * (0.5 + 0.5 * power), mask, v);
-      }
       const t = e / FUSE_GLOW_MS;
-      if (t >= 1) continue;
+      // 光っている間に消えたり形が変わったりしたら、もう描かない
+      const gone = cells.some(
+        ({ x, y }) => skipped(x, y) || popping?.has(key(x, y)) || y >= field.height(x) || field.get(x, y) !== color,
+      );
+      if (t < 0 || t >= 1 || gone) continue;
+      const power = Math.min(1, (cells.length - 1) / 4);
+      // 同じ絵を加算で重ねて、結晶全体を内側から光らせる
+      const a = (1 - t) * (1 - t);
+      this.drawGroup(color, cells, 0, 0, a);
+      this.drawGroup(color, cells, 0, 0, a * (0.5 + 0.5 * power));
       const grow = Math.min(1, e / NEEDLE_MS);
       bonds.forEach((b, i) => {
-        if (gone(b.x, b.y, color) || gone(b.px, b.py, color)) return;
         const { x, y } = this.seamCenter(b);
         g.globalAlpha = Math.pow(1 - t, 1.5);
         f.needles[i].forEach((n, k) => {
@@ -594,43 +571,43 @@ export class Renderer {
     g.fill();
   }
 
-  /** 消えるぷよ。白いひびが一気に走り、次の瞬間には砕けてなくなる（破片は onPop が飛ばす） */
-  private drawPopping(color: number, px: number, py: number, p: number, mask: number, k: number): void {
+  /** 消えるかたまり。白いひびが一気に走り、次の瞬間には砕けてなくなる（破片は onPop が飛ばす） */
+  private drawPopping(color: number, cells: Cell[], p: number): void {
     const g = this.g;
     const s = this.s;
-    const cx = px + s / 2;
-    const cy = py + s / 2;
-    if (p >= CRACK) {
-      // 砕けた瞬間の閃光
-      const t = (p - CRACK) / (1 - CRACK);
+    if (p < CRACK) this.drawGroup(color, cells);
+    for (const c of cells) {
+      const cx = this.cellX(c.x) + s / 2;
+      const cy = this.cellY(c.y) + s / 2;
       g.save();
-      g.globalCompositeOperation = 'lighter';
-      g.globalAlpha = (1 - t) * (1 - t) * 0.7;
-      const flash = g.createRadialGradient(cx, cy, 0, cx, cy, s * 0.75);
-      flash.addColorStop(0, '#ffffff');
-      flash.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = flash;
-      g.fillRect(px - s * 0.25, py - s * 0.25, s * 1.5, s * 1.5);
+      if (p < CRACK) {
+        const t = p / CRACK;
+        g.translate(cx, cy);
+        g.scale(s, s);
+        g.strokeStyle = '#ffffff';
+        g.globalAlpha = 0.5 + 0.5 * t;
+        g.lineWidth = 0.035;
+        g.lineJoin = 'miter';
+        g.beginPath();
+        for (const piece of this.cracks.get(key(c.x, c.y)) ?? []) {
+          // ひびは割れた点から外へ伸びていく。縁はなぞらず、割れ目だけを描く
+          const crack = piece.length === 3 ? piece : piece.slice(0, 2);
+          crack.forEach(([x, y], i) => (i ? g.lineTo(x * t, y * t) : g.moveTo(x * t, y * t)));
+        }
+        g.stroke();
+      } else {
+        // 砕けた瞬間の閃光
+        const t = (p - CRACK) / (1 - CRACK);
+        g.globalCompositeOperation = 'lighter';
+        g.globalAlpha = (1 - t) * (1 - t) * 0.7;
+        const flash = g.createRadialGradient(cx, cy, 0, cx, cy, s * 0.75);
+        flash.addColorStop(0, '#ffffff');
+        flash.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = flash;
+        g.fillRect(cx - s * 0.75, cy - s * 0.75, s * 1.5, s * 1.5);
+      }
       g.restore();
-      return;
     }
-    const t = p / CRACK;
-    this.drawGem(color, px, py, 1, 1, mask, this.variant(k));
-    g.save();
-    g.translate(cx, cy);
-    g.scale(s, s);
-    g.strokeStyle = '#ffffff';
-    g.globalAlpha = 0.5 + 0.5 * t;
-    g.lineWidth = 0.035;
-    g.lineJoin = 'miter';
-    g.beginPath();
-    for (const piece of this.cracks.get(k) ?? []) {
-      // ひびは割れた点から外へ伸びていく。縁はなぞらず、割れ目だけを描く
-      const crack = piece.length === 3 ? piece : piece.slice(0, 2);
-      crack.forEach(([x, y], i) => (i ? g.lineTo(x * t, y * t) : g.moveTo(x * t, y * t)));
-    }
-    g.stroke();
-    g.restore();
   }
 
   private drawMovers(moves: Move[], elapsed: number, msPerRow: number): void {
@@ -640,6 +617,23 @@ export class Renderer {
       const y = Math.max(m.toY, m.fromY - fallen);
       this.drawGem(m.color, this.cellX(m.x), this.fy + (VISIBLE_ROWS - 1 - y) * this.s);
     }
+  }
+
+  /** 連鎖の落下。同じ段数だけ落ちるかたまりは、ばらさずに1つの結晶のまま落とす */
+  private drawFalls(frame: Field, falls: Move[], elapsed: number): void {
+    const drop = new Map(falls.map((m) => [key(m.x, m.fromY), m.fromY - m.toY]));
+    const fallen = CONFIG.CHAIN_FALL_MS_PER_ROW > 0 ? elapsed / CONFIG.CHAIN_FALL_MS_PER_ROW : Infinity;
+    for (const d of new Set(drop.values())) {
+      for (const { color, cells } of splitGroups(frame, (x, y) => drop.get(key(x, y)) !== d)) {
+        this.drawGroup(color, cells, 0, Math.min(d, fallen) * this.s);
+      }
+    }
+    // 13段目から落ちてくるぷよは、画面の外にいる間はつながらない
+    this.drawMovers(
+      falls.filter((m) => m.fromY >= VISIBLE_ROWS),
+      elapsed,
+      CONFIG.CHAIN_FALL_MS_PER_ROW,
+    );
   }
 
   private drawAnimation(anim: TurnAnimation, now: number): void {
@@ -670,7 +664,7 @@ export class Renderer {
         const skip = new Set(steps[i].cleared.map((c) => key(c.x, c.y)));
         for (const m of steps[i].falls) skip.add(key(m.x, m.fromY));
         this.drawStatic(frame, now, skip);
-        this.drawMovers(steps[i].falls, e - t.fallStart, CONFIG.CHAIN_FALL_MS_PER_ROW);
+        this.drawFalls(frame, steps[i].falls, e - t.fallStart);
         return;
       }
     }
@@ -760,8 +754,7 @@ export class Renderer {
   }
 
   private drawGemSized(color: number, x: number, y: number, size: number): void {
-    const sprite = gemSprite(color, Math.round(this.s * this.dpr));
-    this.g.drawImage(sprite, x, y, size, size);
+    this.drawCrystal(gemSprite(color, Math.round(this.s * this.dpr)), x, y, 1, 1, size);
   }
 
   private updateParticles(dt: number): void {

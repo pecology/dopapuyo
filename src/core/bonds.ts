@@ -1,23 +1,13 @@
 import { COLS, VISIBLE_ROWS } from '../config';
 import type { Field, Move } from './field';
 
-/** つながっている向き。足し合わせて1マスの状態を 0〜15 で表す */
-export const LINK_RIGHT = 1;
-export const LINK_DOWN = 2;
-export const LINK_LEFT = 4;
-export const LINK_UP = 8;
-
-const SIDES: [number, number, number][] = [
-  [1, 0, LINK_RIGHT],
-  [0, -1, LINK_DOWN],
-  [-1, 0, LINK_LEFT],
-  [0, 1, LINK_UP],
-];
-
-/** 新しくできたつながり。(x, y) が動いてきた側、(px, py) が相手 */
-export interface Bond {
+export interface Cell {
   x: number;
   y: number;
+}
+
+/** 新しくできたつながり。(x, y) が動いてきた側、(px, py) が相手 */
+export interface Bond extends Cell {
   px: number;
   py: number;
 }
@@ -26,9 +16,23 @@ export interface Bond {
 export interface FusedGroup {
   color: number;
   bonds: Bond[];
-  /** かたまりの全マス。dist は新しいつながりからの距離（光が伝わる順番に使う） */
-  cells: { x: number; y: number; dist: number }[];
+  cells: Cell[];
 }
+
+const SIDES = [
+  [1, 0],
+  [0, -1],
+  [-1, 0],
+  [0, 1],
+];
+
+const id = (x: number, y: number) => y * COLS + x;
+
+/** 2マスのつながりの名前（どちらから見ても同じ） */
+export const bondKey = (a: Cell, b: Cell) => {
+  const [i, j] = [id(a.x, a.y), id(b.x, b.y)];
+  return i < j ? `${i}-${j}` : `${j}-${i}`;
+};
 
 /** 画面に見えている範囲の色。空・範囲外は null（13段目はつながらない） */
 function colorAt(field: Field, x: number, y: number): number | null {
@@ -36,15 +40,37 @@ function colorAt(field: Field, x: number, y: number): number | null {
   return field.get(x, y) ?? null;
 }
 
-/** 1マスがどの向きに同じ色とつながっているか */
-export function linkMask(field: Field, x: number, y: number, skip?: (x: number, y: number) => boolean): number {
-  const c = colorAt(field, x, y);
-  if (c === null) return 0;
-  let mask = 0;
-  for (const [dx, dy, bit] of SIDES) {
-    if (colorAt(field, x + dx, y + dy) === c && !skip?.(x + dx, y + dy)) mask |= bit;
+/**
+ * 盤面のぷよを、同じ色でつながったかたまりに分ける（1個だけのものも含む）。
+ * cut に入っているつながりは、まだつながっていないものとして扱う。skip のマスは無視する。
+ */
+export function splitGroups(
+  field: Field,
+  skip?: (x: number, y: number) => boolean,
+  cut?: Set<string>,
+): { color: number; cells: Cell[] }[] {
+  const groups: { color: number; cells: Cell[] }[] = [];
+  const done = new Set<number>();
+  for (let x = 0; x < COLS; x++) {
+    for (let y = 0; y < VISIBLE_ROWS; y++) {
+      const color = colorAt(field, x, y);
+      if (color === null || done.has(id(x, y)) || skip?.(x, y)) continue;
+      done.add(id(x, y));
+      const cells: Cell[] = [{ x, y }];
+      // 回している途中に足したマスも後で回ってくるので、これで端まで広がる
+      for (const c of cells) {
+        for (const [dx, dy] of SIDES) {
+          const n = { x: c.x + dx, y: c.y + dy };
+          if (colorAt(field, n.x, n.y) !== color || done.has(id(n.x, n.y))) continue;
+          if (skip?.(n.x, n.y) || cut?.has(bondKey(c, n))) continue;
+          done.add(id(n.x, n.y));
+          cells.push(n);
+        }
+      }
+      groups.push({ color, cells });
+    }
   }
-  return mask;
+  return groups;
 }
 
 /**
@@ -52,62 +78,24 @@ export function linkMask(field: Field, x: number, y: number, skip?: (x: number, 
  * 一緒に同じ段数だけ落ちたぷよどうしは、落ちる前から隣り合っていたので数えない（wasPair が true の設置時は数える）。
  */
 export function findFusions(field: Field, moves: Move[], wasPair: boolean): FusedGroup[] {
-  const id = (x: number, y: number) => y * COLS + x;
   const fell = new Map<number, number>();
-  for (const m of moves) if (!m.vanished && m.toY < VISIBLE_ROWS) fell.set(id(m.x, m.toY), m.fromY - m.toY);
+  for (const m of moves) if (!m.vanished) fell.set(id(m.x, m.toY), m.fromY - m.toY);
 
-  const bonds: Bond[] = [];
-  const seen = new Set<string>();
-  for (const cell of fell.keys()) {
-    const x = cell % COLS;
-    const y = Math.floor(cell / COLS);
-    const c = colorAt(field, x, y);
-    if (c === null) continue;
-    for (const [dx, dy] of SIDES) {
-      const px = x + dx;
-      const py = y + dy;
-      if (colorAt(field, px, py) !== c) continue;
-      const other = id(px, py);
-      if (!wasPair && fell.get(other) === fell.get(cell)) continue;
-      const k = `${Math.min(cell, other)}-${Math.max(cell, other)}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      bonds.push({ x, y, px, py });
-    }
-  }
-
-  // 新しいつながりから幅優先で広げ、かたまりと距離を求める
-  const groups: FusedGroup[] = [];
-  const done = new Set<number>();
-  for (const b of bonds) {
-    if (done.has(id(b.x, b.y))) continue;
-    const color = colorAt(field, b.x, b.y)!;
-    const member = new Set<number>([id(b.x, b.y)]);
-    for (const m of member) {
-      const mx = m % COLS;
-      const my = Math.floor(m / COLS);
-      for (const [dx, dy] of SIDES) if (colorAt(field, mx + dx, my + dy) === color) member.add(id(mx + dx, my + dy));
-    }
-    for (const m of member) done.add(m);
-    const own = bonds.filter((o) => member.has(id(o.x, o.y)));
-    const dist = new Map<number, number>();
-    for (const o of own) {
-      dist.set(id(o.x, o.y), 0);
-      dist.set(id(o.px, o.py), 0);
-    }
-    for (const [m, d] of dist) {
-      const mx = m % COLS;
-      const my = Math.floor(m / COLS);
-      for (const [dx, dy] of SIDES) {
-        const n = id(mx + dx, my + dy);
-        if (colorAt(field, mx + dx, my + dy) === color && !dist.has(n)) dist.set(n, d + 1);
+  return splitGroups(field)
+    .map(({ color, cells }) => {
+      const bonds = new Map<string, Bond>();
+      for (const c of cells) {
+        const drop = fell.get(id(c.x, c.y));
+        if (drop === undefined) continue;
+        for (const [dx, dy] of SIDES) {
+          const n = { x: c.x + dx, y: c.y + dy };
+          if (colorAt(field, n.x, n.y) !== color) continue;
+          if (!wasPair && fell.get(id(n.x, n.y)) === drop) continue;
+          const k = bondKey(c, n);
+          if (!bonds.has(k)) bonds.set(k, { ...c, px: n.x, py: n.y });
+        }
       }
-    }
-    groups.push({
-      color,
-      bonds: own,
-      cells: [...dist].map(([m, d]) => ({ x: m % COLS, y: Math.floor(m / COLS), dist: d })),
-    });
-  }
-  return groups;
+      return { color, cells, bonds: [...bonds.values()] };
+    })
+    .filter((g) => g.bonds.length > 0);
 }

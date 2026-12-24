@@ -1,6 +1,4 @@
-import { LINK_DOWN, LINK_LEFT, LINK_RIGHT, LINK_UP } from '../core/bonds';
-
-/** マスの中心を (0, 0)、1マスの幅を 1 とした点 */
+/** 1マスの幅を 1 とした点。x は右、y は下が正。整数の座標がマスの中心 */
 export type Point = [number, number];
 
 /** 種から決まった順に 0〜1 の数を出す乱数（同じ種なら同じ形になる） */
@@ -15,54 +13,117 @@ export function seeded(seed: number): () => number {
 }
 
 /** 結晶の角がマスの外へはみ出してよい長さ */
-export const OVERHANG = 0.16;
+export const OVERHANG = 0.1;
+/** 結晶の辺を、マスの端からどれだけ内側に置くか。違う色どうしのすき間と、くぼみの切り込みになる */
+const INSET = 0.05;
 
-/** 結晶の外形。seam はその点から次の点までが、隣とつながる継ぎ目か */
-export interface Outline {
-  points: Point[];
-  seam: boolean[];
+/**
+ * つながったマス全体を包む、カットした結晶の外形を作る。
+ * マスの集まりの外周をたどり、辺はまっすぐ通し、出っ張った角は斜めに落とし、くぼんだ角は直角に切り込む。
+ * 先端の辺だけ、真ん中を少しとがらせる。乱数は、角の落とし方ととがり具合を少し変えるのに使う。
+ * 穴のあいた形では、外周と穴のふちで2つ以上の線になる。
+ */
+export function crystalOutline(cells: Point[], rand: () => number): Point[][] {
+  const between = (...[a, b]: number[]) => a + (b - a) * rand();
+  const has = new Set(cells.map(([x, y]) => `${x},${y}`));
+  // 隣にマスがない辺だけを、右回りの矢印として集める。dir は 0=右 1=下 2=左 3=上へ進む向き
+  const edges = new Map<string, { from: Point; dir: number }[]>();
+  for (const [x, y] of cells) {
+    const around: [number, number, Point][] = [
+      [0, -1, [x - 0.5, y - 0.5]],
+      [1, 0, [x + 0.5, y - 0.5]],
+      [0, 1, [x + 0.5, y + 0.5]],
+      [-1, 0, [x - 0.5, y + 0.5]],
+    ];
+    around.forEach(([dx, dy, from], dir) => {
+      if (has.has(`${x + dx},${y + dy}`)) return;
+      edges.set(`${from}`, [...(edges.get(`${from}`) ?? []), { from, dir }]);
+    });
+  }
+  const step: Point[] = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // prettier-ignore
+  const single = cells.length === 1;
+  const loops: Point[][] = [];
+  while (edges.size) {
+    // 矢印の先をつないで1周する。角どうしで接する所では右へ曲がり、同じマスのふちに沿い続ける
+    const loop: { from: Point; dir: number }[] = [];
+    let at = [...edges.keys()][0];
+    let dir = 0;
+    for (let out = edges.get(at); out; out = edges.get(at)) {
+      const turn = (d: number) => (d - dir + 5) % 4; // 右折 = 2, 直進 = 1, 左折 = 0
+      const next = out.reduce((a, b) => (turn(b.dir) > turn(a.dir) ? b : a));
+      if (out.length === 1) edges.delete(at);
+      else edges.set(at, out.filter((e) => e !== next)); // prettier-ignore
+      loop.push(next);
+      dir = next.dir;
+      at = `${[next.from[0] + step[dir][0], next.from[1] + step[dir][1]]}`;
+      if (at === `${loop[0].from}`) break;
+    }
+    // まっすぐ続く矢印を1本の辺にまとめる（マスの境目は形に出さない）
+    const start = loop.findIndex((e, i) => e.dir !== loop[(i + loop.length - 1) % loop.length].dir);
+    const sides: { from: Point; dir: number; length: number }[] = [];
+    for (const e of [...loop.slice(start), ...loop.slice(0, start)]) {
+      const last = sides[sides.length - 1];
+      if (last?.dir === e.dir) last.length++;
+      else sides.push({ ...e, length: 1 });
+    }
+
+    const convex = (i: number) => {
+      const n = sides.length;
+      return (sides[(i + n) % n].dir - sides[(i + n - 1) % n].dir + 4) % 4 === 1;
+    };
+    const points: Point[] = [];
+    sides.forEach(({ from, dir: d, length }, i) => {
+      const [nx, ny] = step[(d + 3) % 4]; // この辺の外向き
+      const put = (along: number, out: number) =>
+        points.push([from[0] + step[d][0] * along + nx * out, from[1] + step[d][1] * along + ny * out]);
+      const bevel = () => INSET + (single ? between(0.16, 0.32) : between(0.12, 0.33));
+      // 辺の始まり。出っ張った角なら斜めに落とした先から、くぼみなら切り込みの奥の1点から
+      if (convex(i)) put(bevel(), -INSET);
+      else put(-INSET, -INSET);
+      // 両端が出っ張った長さ1の辺は、結晶の先端
+      if (convex(i) && convex(i + 1)) {
+        if (length === 1 && !single) put(between(0.4, 0.6), between(0.03, OVERHANG));
+        put(length - bevel(), -INSET);
+      } else if (convex(i + 1)) put(length - bevel(), -INSET);
+    });
+    loops.push(points);
+  }
+  return loops;
+}
+
+/** 外形を内側へ width だけ縮めた形。点の数と順番は同じ（縁の斜めの面を作るのに使う） */
+export function inset(points: Point[], width: number): Point[] {
+  const n = points.length;
+  return points.map((p, i): Point => {
+    const normal = (a: Point, b: Point): Point => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      return [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+    };
+    const [ax, ay] = normal(points[(i + n - 1) % n], p);
+    const [bx, by] = normal(p, points[(i + 1) % n]);
+    // 隣り合う2辺をどちらも width だけ内側へずらしたときの交点
+    const k = width / Math.max(0.4, 1 + ax * bx + ay * by);
+    return [p[0] + (ax + bx) * k, p[1] + (ay + by) * k];
+  });
 }
 
 /**
- * いびつな結晶の外形を乱数で作る。
- * つながっている側はマスの端より少し先まで伸ばして隣と噛み合わせ、
- * つながっていない側は、とがった角をばらばらの長さで突き出させる。
+ * 半径 radius の中央の面を置く所。基本はかたまりの重心。
+ * L字のように重心ではくぼみにはみ出す形では、はみ出さなくなるまで一番近いマスの中心へ寄せる。
  */
-export function crystalOutline(mask: number, rand: () => number): Outline {
-  const between = (a: number, b: number) => a + (b - a) * rand();
-  const points: Point[] = [];
-  const seam: boolean[] = [];
-  [LINK_RIGHT, LINK_DOWN, LINK_LEFT, LINK_UP].forEach((bit, side, all) => {
-    // 右向きの座標で作ってから、辺の向きに回す
-    const add = (far: number, w: number, isSeam = false) => {
-      const [x, y] = [far, w];
-      points.push(side === 0 ? [x, y] : side === 1 ? [-y, x] : side === 2 ? [-x, -y] : [y, -x]);
-      seam.push(isSeam);
-    };
-    const linked = (mask & bit) !== 0;
-    if (linked) {
-      add(0.52, -between(0.3, 0.42), true);
-      add(0.52, between(0.3, 0.42));
-    } else {
-      // 1本の長い角と、その横の短い角
-      const tip = between(-0.2, 0.2);
-      const long = between(0.47, 0.5 + OVERHANG);
-      const flip = rand() < 0.5 ? -1 : 1;
-      const spikes: Point[] = [
-        [between(0.35, 0.42), tip - 0.13],
-        [long, tip],
-        [between(0.34, 0.4), tip + 0.1],
-      ];
-      if (rand() < 0.6) spikes.push([between(0.42, 0.5), tip + between(0.15, 0.2)]);
-      const placed = flip > 0 ? spikes : spikes.map(([f, w]): Point => [f, -w]).reverse();
-      for (const [f, w] of placed) add(f, w);
-    }
-    // 次の辺との間の角。両方つながっていれば、すき間が空かないよう外へ寄せる
-    const next = (mask & all[(side + 1) % 4]) !== 0;
-    const c = linked && next ? between(0.4, 0.47) : between(0.28, 0.39);
-    add(c + between(-0.03, 0.03), c + between(-0.03, 0.03));
-  });
-  return { points, seam };
+export function crystalCore(cells: Point[], radius = 0): Point {
+  const [cx, cy] = centroid(cells);
+  const far = ([x, y]: Point) => Math.max(Math.abs(x - cx), Math.abs(y - cy));
+  const near = cells.reduce((a, b) => (far(b) < far(a) ? b : a));
+  const inside = (x: number, y: number) =>
+    cells.some((c) => Math.abs(c[0] - x) <= 0.5 + 1e-9 && Math.abs(c[1] - y) <= 0.5 + 1e-9);
+  for (let t = 0; t < 1; t += 0.05) {
+    const x = cx + (near[0] - cx) * t;
+    const y = cy + (near[1] - cy) * t;
+    const corners = [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j): Point => [x + i * radius, y + j * radius]));
+    if (corners.every(([a, b]) => inside(a, b))) return [x, y];
+  }
+  return near;
 }
 
 /**
