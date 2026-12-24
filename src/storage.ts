@@ -16,6 +16,8 @@ export interface Options {
   columnStep: number;
   /** 連鎖の速さ（倍率）。連鎖中はタイムが止まるので、記録の有利不利には関係しない */
   chainSpeed: number;
+  /** 色を形でも見分けられるよう、ぷよに印を付けるか */
+  gemMarks: boolean;
   /** 効果音の音量 0〜1 */
   sfxVolume: number;
 }
@@ -30,6 +32,7 @@ export const DEFAULT_OPTIONS: Options = {
   flickThreshold: 24,
   columnStep: 32,
   chainSpeed: 1,
+  gemMarks: false,
   sfxVolume: 0.7,
 };
 

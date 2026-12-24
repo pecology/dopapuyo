@@ -22,6 +22,7 @@ import {
   type SavedRun,
   type SubmitResult,
 } from './records';
+import { setGemMarks } from './render/gems';
 import { HistoryChart, bestSteps } from './render/history';
 import { Renderer, type Cursor, type TurnAnimation } from './render/renderer';
 import {
@@ -594,6 +595,8 @@ function applyOptions(): void {
   swipe.enabled = options.touchScheme === 'swipe';
   swipe.columnStep = options.columnStep;
   document.body.classList.toggle('swipe-mode', swipe.enabled);
+  setGemMarks(options.gemMarks);
+  pad.refresh();
   sound.setVolume(options.sfxVolume);
   for (const b of $('opt-scheme').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
     b.setAttribute('aria-pressed', String(b.dataset.value === options.controlScheme));
@@ -607,6 +610,7 @@ function applyOptions(): void {
   for (const b of $('opt-touch').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
     b.setAttribute('aria-pressed', String(b.dataset.value === options.touchScheme));
   }
+  markSelected('opt-marks', options.gemMarks ? 'on' : 'off');
   const step = $<HTMLInputElement>('opt-step');
   step.value = String(options.columnStep);
   $('opt-step-out').textContent = `${options.columnStep}px`;
@@ -807,6 +811,12 @@ for (const b of $('opt-touch').querySelectorAll<HTMLButtonElement>('.seg-btn')) 
     applyOptions();
   });
 }
+$('opt-marks').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('.seg-btn');
+  if (!b) return;
+  options = { ...options, gemMarks: b.dataset.value === 'on' };
+  applyOptions();
+});
 $<HTMLInputElement>('opt-step').addEventListener('input', (e) => {
   options = { ...options, columnStep: Number((e.target as HTMLInputElement).value) };
   applyOptions();

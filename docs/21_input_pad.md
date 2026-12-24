@@ -168,61 +168,74 @@
 - L80–81: 全部のボタンに、今のペアの軸ぷよと子ぷよの色の絵を入れる。
 - L83: 同じ色のペア（例: 赤赤）では、子が下・子が左を選んでも、子が上・子が右と結果が同じなので、そのボタンを薄くする（押すことはできる）。
 
-**L87–95**
+**L87–92**
 
 ```ts
- 87 |   private image(color: Color): string {
- 88 |     let url = this.images.get(color);
- 89 |     if (!url) {
- 90 |       url = gemSprite(color, 48).image.toDataURL();
- 91 |       this.images.set(color, url);
- 92 |     }
- 93 |     return url;
- 94 |   }
- 95 | 
+ 87 |   /** ぷよの絵が変わったとき、ボタンの絵も作り直す */
+ 88 |   refresh(): void {
+ 89 |     this.images.clear();
+ 90 |     this.drawn = '';
+ 91 |   }
+ 92 | 
+```
+
+`refresh()` … 覚えた絵を捨てて、次の `update` で作り直させる。印の有無を切り替えたときに使う。
+
+**L93–101**
+
+```ts
+ 93 |   private image(color: Color): string {
+ 94 |     let url = this.images.get(color);
+ 95 |     if (!url) {
+ 96 |       url = gemSprite(color, 48).image.toDataURL();
+ 97 |       this.images.set(color, url);
+ 98 |     }
+ 99 |     return url;
+100 |   }
+101 | 
 ```
 
 色ごとの宝石の絵を作る。盤面と同じ `gemSprite`（`render/gems.ts`）で描いた canvas を、`toDataURL()` で画像のデータ（`data:image/png;base64,...` という文字列）にして、CSS の背景画像として使う。作ったものは `images` に覚えておく。
 
 ## 押したとき onDown
 
-**L96–105**
+**L102–111**
 
 ```ts
- 96 |   private onDown(e: PointerEvent): void {
- 97 |     if (!this.enabled || this.pressed || e.button === 2) return;
- 98 |     const button = this.buttons.find((b) => b.el === (e.target as HTMLElement).closest('.pad-btn'));
- 99 |     if (!button || !this.h.canControl()) return;
-100 |     e.preventDefault();
-101 |     this.pressed = { id: e.pointerId, button, inside: true, before: this.h.cursor() };
-102 |     button.el.classList.add('active');
-103 |     this.h.preview(button.col, button.rot, false);
-104 |   }
-105 | 
+102 |   private onDown(e: PointerEvent): void {
+103 |     if (!this.enabled || this.pressed || e.button === 2) return;
+104 |     const button = this.buttons.find((b) => b.el === (e.target as HTMLElement).closest('.pad-btn'));
+105 |     if (!button || !this.h.canControl()) return;
+106 |     e.preventDefault();
+107 |     this.pressed = { id: e.pointerId, button, inside: true, before: this.h.cursor() };
+108 |     button.el.classList.add('active');
+109 |     this.h.preview(button.col, button.rot, false);
+110 |   }
+111 | 
 ```
 
-- L97: ボタン方式でないとき、別の指でもう押しているとき、右クリックのときは何もしない。
-- L98: 触った要素から一番近いボタン（`closest('.pad-btn')`）を探す。ぷよの絵の上を触っても、そのボタンになる。
-- L99: ボタン以外の場所、または連鎖の演出中などで置けないときは何もしない。
-- L101: 押しているボタンを覚える。取り消したときに戻せるよう、今のカーソルの位置も覚える。
-- L102–103: ボタンを金色にして、盤面に置き先を表示する。
+- L103: ボタン方式でないとき、別の指でもう押しているとき、右クリックのときは何もしない。
+- L104: 触った要素から一番近いボタン（`closest('.pad-btn')`）を探す。ぷよの絵の上を触っても、そのボタンになる。
+- L105: ボタン以外の場所、または連鎖の演出中などで置けないときは何もしない。
+- L107: 押しているボタンを覚える。取り消したときに戻せるよう、今のカーソルの位置も覚える。
+- L108–109: ボタンを金色にして、盤面に置き先を表示する。
 
 ## 指を動かしたとき onMove
 
-**L106–116**
+**L112–122**
 
 ```ts
-106 |   private onMove(e: PointerEvent): void {
-107 |     const p = this.pressed;
-108 |     if (!p || p.id !== e.pointerId) return;
-109 |     const inside = this.isInside(p.button, e);
-110 |     if (inside === p.inside) return;
-111 |     p.inside = inside;
-112 |     p.button.el.classList.toggle('active', inside);
-113 |     // ボタンの外に出ている間は置き先の表示を消し、「離すとキャンセル」を出す
-114 |     this.h.preview(p.button.col, p.button.rot, !inside);
-115 |   }
-116 | 
+112 |   private onMove(e: PointerEvent): void {
+113 |     const p = this.pressed;
+114 |     if (!p || p.id !== e.pointerId) return;
+115 |     const inside = this.isInside(p.button, e);
+116 |     if (inside === p.inside) return;
+117 |     p.inside = inside;
+118 |     p.button.el.classList.toggle('active', inside);
+119 |     // ボタンの外に出ている間は置き先の表示を消し、「離すとキャンセル」を出す
+120 |     this.h.preview(p.button.col, p.button.rot, !inside);
+121 |   }
+122 | 
 ```
 
 指がボタンの外に出たか、また戻ってきたかを調べる。
@@ -230,36 +243,36 @@
 
 ## 離したとき onUp
 
-**L117–130**
+**L123–136**
 
 ```ts
-117 |   private onUp(e: PointerEvent, commit: boolean): void {
-118 |     const p = this.pressed;
-119 |     if (!p || p.id !== e.pointerId) return;
-120 |     this.pressed = null;
-121 |     p.button.el.classList.remove('active');
-122 |     if (commit && this.isInside(p.button, e) && this.h.canControl()) {
-123 |       this.h.preview(p.button.col, p.button.rot, false);
-124 |       this.h.pointerPlace(p.button.col, p.button.rot);
-125 |       return;
-126 |     }
-127 |     this.h.preview(p.before.col, p.before.rot, false);
-128 |     if (commit) this.h.cancelled();
-129 |   }
-130 | 
+123 |   private onUp(e: PointerEvent, commit: boolean): void {
+124 |     const p = this.pressed;
+125 |     if (!p || p.id !== e.pointerId) return;
+126 |     this.pressed = null;
+127 |     p.button.el.classList.remove('active');
+128 |     if (commit && this.isInside(p.button, e) && this.h.canControl()) {
+129 |       this.h.preview(p.button.col, p.button.rot, false);
+130 |       this.h.pointerPlace(p.button.col, p.button.rot);
+131 |       return;
+132 |     }
+133 |     this.h.preview(p.before.col, p.before.rot, false);
+134 |     if (commit) this.h.cancelled();
+135 |   }
+136 | 
 ```
 
-- L122–125: 指がボタンの上で離れ、置ける状態なら、そのボタンの置き方で置く。
-- L127–128: ボタンの外で離したとき（または `pointercancel`）は置かない。カーソルを押す前に戻し、指で離したときだけキャンセル音を鳴らす。
+- L128–131: 指がボタンの上で離れ、置ける状態なら、そのボタンの置き方で置く。
+- L133–134: ボタンの外で離したとき（または `pointercancel`）は置かない。カーソルを押す前に戻し、指で離したときだけキャンセル音を鳴らす。
 
-**L131–135**
+**L137–141**
 
 ```ts
-131 |   private isInside(button: PadButton, e: PointerEvent): boolean {
-132 |     const r = button.el.getBoundingClientRect();
-133 |     return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-134 |   }
-135 | }
+137 |   private isInside(button: PadButton, e: PointerEvent): boolean {
+138 |     const r = button.el.getBoundingClientRect();
+139 |     return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+140 |   }
+141 | }
 ```
 
 `isInside` … 指の位置がボタンの四角の中にあるか。`getBoundingClientRect()` は要素の画面上の位置と大きさ。

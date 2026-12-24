@@ -108,8 +108,8 @@ export function inset(points: Point[], width: number): Point[] {
 }
 
 /**
- * 半径 radius の中央の面を置く所。基本はかたまりの重心。
- * L字のように重心ではくぼみにはみ出す形では、はみ出さなくなるまで一番近いマスの中心へ寄せる。
+ * 面が集まる点。基本はかたまりの重心で、周りに radius だけ余裕を取る。
+ * L字のように重心がくぼみに近すぎる形では、余裕が取れるまで一番近いマスの中心へ寄せる。
  */
 export function crystalCore(cells: Point[], radius = 0): Point {
   const [cx, cy] = centroid(cells);

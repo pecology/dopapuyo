@@ -19,7 +19,7 @@ localStorage は、文字列を名前つきで保存できるブラウザの機�
 
 文字列リテラルのユニオン型にしておくと、`'arow'` のような打ち間違いを TypeScript が見つけてくれる。
 
-**L6–22**
+**L6–24**
 
 ```ts
  6 | export interface Options {
@@ -35,10 +35,12 @@ localStorage は、文字列を名前つきで保存できるブラウザの機�
 16 |   columnStep: number;
 17 |   /** 連鎖の速さ（倍率）。連鎖中はタイムが止まるので、記録の有利不利には関係しない */
 18 |   chainSpeed: number;
-19 |   /** 効果音の音量 0〜1 */
-20 |   sfxVolume: number;
-21 | }
-22 | 
+19 |   /** 色を形でも見分けられるよう、ぷよに印を付けるか */
+20 |   gemMarks: boolean;
+21 |   /** 効果音の音量 0〜1 */
+22 |   sfxVolume: number;
+23 | }
+24 | 
 ```
 
 `Options` … オプション画面で変えられる設定の形。
@@ -46,99 +48,101 @@ localStorage は、文字列を名前つきで保存できるブラウザの機�
 - `spawnRot` … 置いた後、次のペアの子ぷよを上に戻すか、直前の向きを引き継ぐか。列とは別に選べる。
 - `columnStep` … 両手モードとスワイプ方式で、指を何px横に動かすと1列動くか。
 - `chainSpeed` … 連鎖の速さ（0.5〜3倍）。連鎖中はタイムが止まるので、速くしても遅くしても記録には影響しない。
+- `gemMarks` … 色を形でも見分けられるよう、ぷよに印を付けるか。
 
-**L23–24**
+**L25–26**
 
 ```ts
-23 | const OPTIONS_KEY = 'dopapuyo.options.v1';
-24 | 
+25 | const OPTIONS_KEY = 'dopapuyo.options.v1';
+26 | 
 ```
 
 保存に使う名前（キー）。`.v1` を付けておくと、将来保存の形を変えたときに `.v2` にして、古いデータと混ざらないようにできる。
 
-**L25–35**
+**L27–38**
 
 ```ts
-25 | export const DEFAULT_OPTIONS: Options = {
-26 |   controlScheme: 'arrow',
-27 |   spawnCol: 'reset',
-28 |   spawnRot: 'reset',
-29 |   touchScheme: 'single',
-30 |   flickThreshold: 24,
-31 |   columnStep: 32,
-32 |   chainSpeed: 1,
-33 |   sfxVolume: 0.7,
-34 | };
-35 | 
+27 | export const DEFAULT_OPTIONS: Options = {
+28 |   controlScheme: 'arrow',
+29 |   spawnCol: 'reset',
+30 |   spawnRot: 'reset',
+31 |   touchScheme: 'single',
+32 |   flickThreshold: 24,
+33 |   columnStep: 32,
+34 |   chainSpeed: 1,
+35 |   gemMarks: false,
+36 |   sfxVolume: 0.7,
+37 | };
+38 | 
 ```
 
 オプションの初期値。
 
 ## 読み書きの土台
 
-**L36–43**
+**L39–46**
 
 ```ts
-36 | function read<T>(key: string, fallback: T): T {
-37 |   try {
-38 |     const raw = localStorage.getItem(key);
-39 |     return raw ? (JSON.parse(raw) as T) : fallback;
-40 |   } catch {
-41 |     return fallback;
-42 |   }
-43 | }
+39 | function read<T>(key: string, fallback: T): T {
+40 |   try {
+41 |     const raw = localStorage.getItem(key);
+42 |     return raw ? (JSON.parse(raw) as T) : fallback;
+43 |   } catch {
+44 |     return fallback;
+45 |   }
+46 | }
 ```
 
 `read<T>(key, fallback)` … localStorage から読んで JSON として復元する。
 - `<T>` は**ジェネリクス**。呼ぶ側が `read<Options>(...)` のように「何の型として読むか」を指定できる。
-- L38: 保存されていなければ `getItem` は `null` を返す。
-- L39: あれば `JSON.parse` でオブジェクトに戻す。なければ `fallback`（代わりの値）を返す。
+- L41: 保存されていなければ `getItem` は `null` を返す。
+- L42: あれば `JSON.parse` でオブジェクトに戻す。なければ `fallback`（代わりの値）を返す。
 - `try { ... } catch { ... }` … 中でエラーが起きたら `catch` に飛ぶ。プライベートモードや、保存が禁止された環境では localStorage を触るだけでエラーになることがあるので、そのときも `fallback` を返してゲームを止めない。
 
-**L44–52**
+**L47–55**
 
 ```ts
-44 | 
-45 | function write(key: string, value: unknown): void {
-46 |   try {
-47 |     localStorage.setItem(key, JSON.stringify(value));
-48 |   } catch {
-49 |     // 保存できない環境（プライベートモードなど）では保存しない
-50 |   }
-51 | }
-52 | 
+47 | 
+48 | function write(key: string, value: unknown): void {
+49 |   try {
+50 |     localStorage.setItem(key, JSON.stringify(value));
+51 |   } catch {
+52 |     // 保存できない環境（プライベートモードなど）では保存しない
+53 |   }
+54 | }
+55 | 
 ```
 
 `write(key, value)` … `JSON.stringify` でオブジェクトを文字列にして保存する。失敗しても何もしない（設定が残らないだけでゲームは続けられる）。
 `value: unknown` は「何でも受け取る、ただし中身は確かめずには使えない」型。保存するだけなので中身を気にしない。
 
-**L53–60**
+**L56–63**
 
 ```ts
-53 | export function loadOptions(): Options {
-54 |   const saved = read<Partial<Options> & { spawnMode?: SpawnMode }>(OPTIONS_KEY, {});
-55 |   // 列と向きを別々に設定できるようになる前の保存形式（spawnMode が両方を兼ねていた）
-56 |   const { spawnMode, ...rest } = saved;
-57 |   const legacy = spawnMode ? { spawnCol: spawnMode, spawnRot: spawnMode } : {};
-58 |   return { ...DEFAULT_OPTIONS, ...legacy, ...rest };
-59 | }
-60 | 
+56 | export function loadOptions(): Options {
+57 |   const saved = read<Partial<Options> & { spawnMode?: SpawnMode }>(OPTIONS_KEY, {});
+58 |   // 列と向きを別々に設定できるようになる前の保存形式（spawnMode が両方を兼ねていた）
+59 |   const { spawnMode, ...rest } = saved;
+60 |   const legacy = spawnMode ? { spawnCol: spawnMode, spawnRot: spawnMode } : {};
+61 |   return { ...DEFAULT_OPTIONS, ...legacy, ...rest };
+62 | }
+63 | 
 ```
 
 `loadOptions()` … 保存されたオプションを読み込む。
 `{ ...DEFAULT_OPTIONS, ...保存された値 }` は、**スプレッド構文**でオブジェクトを合成する書き方。後に書いたほうが優先されるので、「初期値の上に、保存されている項目だけ上書き」になる。
 将来オプション項目を増やしても、古い保存データには無い項目が初期値で埋まる。`Partial<Options>` は「Options の項目がそろっていなくてもよい」型。
-- L56: 以前は列と向きをまとめて `spawnMode` という1つの項目で保存していた。`const { spawnMode, ...rest } = saved` は、`spawnMode` だけ取り出し、残りを `rest` にまとめる書き方（分割代入）。
-- L57: 古い `spawnMode` があれば、その値を列と向きの両方に引き継ぐ。
-- L58: 初期値 → 古い形式からの引き継ぎ → 新しい形式で保存された値、の順に上書きする。次に保存するときは新しい形式で書かれるので、`spawnMode` は消える。
+- L59: 以前は列と向きをまとめて `spawnMode` という1つの項目で保存していた。`const { spawnMode, ...rest } = saved` は、`spawnMode` だけ取り出し、残りを `rest` にまとめる書き方（分割代入）。
+- L60: 古い `spawnMode` があれば、その値を列と向きの両方に引き継ぐ。
+- L61: 初期値 → 古い形式からの引き継ぎ → 新しい形式で保存された値、の順に上書きする。次に保存するときは新しい形式で書かれるので、`spawnMode` は消える。
 
 
-**L61–63**
+**L64–66**
 
 ```ts
-61 | export function saveOptions(o: Options): void {
-62 |   write(OPTIONS_KEY, o);
-63 | }
+64 | export function saveOptions(o: Options): void {
+65 |   write(OPTIONS_KEY, o);
+66 | }
 ```
 
 `saveOptions()` … オプションを保存する。

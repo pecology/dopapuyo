@@ -84,6 +84,12 @@ export class ButtonPad {
     }
   }
 
+  /** ぷよの絵が変わったとき、ボタンの絵も作り直す */
+  refresh(): void {
+    this.images.clear();
+    this.drawn = '';
+  }
+
   private image(color: Color): string {
     let url = this.images.get(color);
     if (!url) {
