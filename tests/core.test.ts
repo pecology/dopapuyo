@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { LINK_DOWN, LINK_RIGHT, LINK_UP, findFusions, linkMask } from '../src/core/bonds';
 import { resolveChain } from '../src/core/chain';
+import { advanceClock } from '../src/core/clock';
 import { Field, clampPlacement } from '../src/core/field';
 import { Game, buildTimeline } from '../src/core/game';
 import { chainBonus, colorBonus, linkBonus, stepScore } from '../src/core/scoring';
 import { generateTsumo } from '../src/core/tsumo';
 import { CONFIG } from '../src/config';
+import { parseBackup, parseLegacy, parseRun } from '../src/records';
+import { bestSteps, timeTicks } from '../src/render/history';
+import { OVERHANG, crystalOutline, seeded, shatter, type Point } from '../src/render/shapes';
 
 describe('scoring', () => {
   it('bonus tables follow the esports (Tsu) rules', () => {
@@ -229,5 +234,141 @@ describe('undo', () => {
     clear.place(0, 0);
     expect(clear.finished).toBe('cleared');
     expect(clear.canUndo()).toBe(false);
+  });
+});
+
+describe('clock', () => {
+  // 40ms で着地し、そこから 200ms 連鎖する
+  const chained = { placeEnd: 40, steps: [{ popStart: 40, fallStart: 190, fallEnd: 240 }], total: 240 };
+
+  it('counts the fall but freezes the timer during the chain', () => {
+    const c = { elapsed: 0, at: 1000, frozen: 0 };
+    advanceClock(c, chained, 1030, 1);
+    expect(c).toEqual({ elapsed: 30, at: 1030, frozen: 0 });
+    advanceClock(c, chained, 1100, 1);
+    expect(c).toEqual({ elapsed: 100, at: 1100, frozen: 60 });
+    // 長く間が空いても、止めるのは連鎖が終わるまで
+    advanceClock(c, chained, 9000, 1);
+    expect(c).toEqual({ elapsed: 240, at: 1240, frozen: 200 });
+  });
+
+  it('gives the same timer at any speed', () => {
+    for (const rate of [0.5, 1, 3, 12]) {
+      const c = { elapsed: 0, at: 0, frozen: 0 };
+      for (let now = 7; now < 1000; now += 7) advanceClock(c, chained, now, rate);
+      expect(c.elapsed).toBe(240);
+      expect(c.frozen).toBeCloseTo(200 / rate);
+      expect(c.at - c.frozen).toBeCloseTo(40);
+    }
+  });
+
+  it('never freezes without a chain', () => {
+    const c = { elapsed: 0, at: 0, frozen: 0 };
+    advanceClock(c, { placeEnd: 40, steps: [], total: 40 }, 500, 2);
+    expect(c).toEqual({ elapsed: 40, at: 40, frozen: 0 });
+  });
+});
+
+describe('bonds', () => {
+  it('links same-colored neighbors but not the hidden 13th row', () => {
+    const f = Field.fromRows(['1.....', '00....']);
+    expect(linkMask(f, 0, 0)).toBe(LINK_RIGHT);
+    f.cols[2] = Array(13).fill(3);
+    expect(linkMask(f, 2, 11)).toBe(LINK_DOWN);
+    expect(linkMask(f, 2, 0)).toBe(LINK_UP);
+    expect(linkMask(f, 2, 12)).toBe(0);
+  });
+
+  it('finds the new bond and spreads over the whole group', () => {
+    const f = Field.fromRows(['000...']);
+    const groups = findFusions(f, [{ x: 2, color: 0, fromY: 5, toY: 0 } as never], true);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].bonds).toEqual([{ x: 2, y: 0, px: 1, py: 0 }]);
+    expect(groups[0].cells.find((c) => c.x === 0)?.dist).toBe(1);
+  });
+
+  it('ignores neighbors that fell together in a chain', () => {
+    const f = Field.fromRows(['00....']);
+    const moves = [0, 1].map((x) => ({ x, color: 0, fromY: 2, toY: 0 }) as never);
+    expect(findFusions(f, moves, false)).toHaveLength(0);
+    expect(findFusions(f, moves, true)).toHaveLength(1);
+  });
+});
+
+describe('records', () => {
+  const run = { timeMs: 61234, seed: 5, maxChain: 9, moves: 40, undos: 1, date: '2026-12-01T10:00:00.000Z', controlScheme: 'arrow' };
+
+  it('reads the old localStorage records once each', () => {
+    const other = { ...run, seed: 6, timeMs: 70000, undos: undefined };
+    const json = JSON.stringify({
+      top: { 'default|100000': [run], '150|8|300000': [other] },
+      seedBest: { 'default|100000|5': run, '150|8|300000|6': other },
+    });
+    expect(parseLegacy(json, 3)).toEqual([
+      { ...run, target: 100000, rule: 3, sig: 'default' },
+      { ...other, undos: 0, target: 300000, rule: 3, sig: '150|8' },
+    ]);
+    expect(parseLegacy(null, 3)).toEqual([]);
+    expect(parseLegacy('壊れたデータ', 3)).toEqual([]);
+  });
+
+  it('rejects files that are not a backup and skips broken rows', () => {
+    const good = { ...run, target: 100000, rule: 4, sig: 'default' };
+    expect(parseBackup(JSON.stringify({ app: 'dopapuyo', records: [good, { ...good, timeMs: 'x' }, null] }))).toEqual([good]);
+    expect(() => parseBackup('{}')).toThrow();
+    expect(() => parseBackup('null')).toThrow();
+    expect(() => parseBackup('こんにちは')).toThrow();
+    expect(parseRun({ ...good, date: 'いつか' })).toBeNull();
+  });
+});
+
+describe('history chart', () => {
+  it('keeps only the runs that beat the previous best', () => {
+    const runs = [90, 95, 80, 80, 85, 70].map((timeMs) => ({ timeMs, date: '' }));
+    expect(bestSteps(runs).map((r) => r.timeMs)).toEqual([90, 80, 70]);
+    expect(bestSteps([])).toEqual([]);
+  });
+
+  it('covers the whole range with round ticks', () => {
+    for (const [min, max] of [[61234, 61234], [60000, 125000], [500, 40_000_000]]) {
+      const ticks = timeTicks(min, max);
+      expect(ticks[0]).toBeLessThanOrEqual(min);
+      expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(max);
+      expect(ticks.length).toBeGreaterThan(1);
+      expect(ticks.length).toBeLessThanOrEqual(8);
+      for (const t of ticks) expect(t % 1000).toBe(0);
+    }
+  });
+});
+
+describe('crystal and glass shapes', () => {
+  const area = (ps: Point[]) =>
+    ps.reduce((sum, [x, y], i) => sum + x * ps[(i + 1) % ps.length][1] - ps[(i + 1) % ps.length][0] * y, 0) / 2;
+
+  it('makes a different crystal each time, never reaching past the overhang', () => {
+    const shapes = new Set<string>();
+    for (let mask = 1; mask < 16; mask++) {
+      for (let seed = 0; seed < 50; seed++) {
+        const { points, seam } = crystalOutline(mask, seeded(seed));
+        shapes.add(JSON.stringify(points));
+        expect(Math.max(...points.flat().map(Math.abs))).toBeLessThanOrEqual(0.5 + OVERHANG);
+        expect(area(points)).toBeGreaterThan(0.3);
+        // つながっている向きの数だけ継ぎ目がある
+        expect(seam.filter(Boolean).length).toBe(mask.toString(2).replace(/0/g, '').length);
+      }
+    }
+    expect(shapes.size).toBe(15 * 50);
+    expect(crystalOutline(5, seeded(1))).toEqual(crystalOutline(5, seeded(1)));
+  });
+
+  it('breaks a gem into pieces that add up to the whole', () => {
+    for (let seed = 0; seed < 200; seed++) {
+      const pieces = shatter(seeded(seed));
+      expect(pieces.length).toBeGreaterThanOrEqual(14);
+      const total = pieces.reduce((sum, p) => sum + area(p), 0);
+      expect(total).toBeGreaterThan(0.45);
+      expect(total).toBeLessThan(Math.PI * 0.46 * 0.46);
+      for (const p of pieces) expect(area(p)).toBeGreaterThan(0);
+    }
   });
 });

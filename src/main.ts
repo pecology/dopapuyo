@@ -2,21 +2,32 @@ import './style.css';
 import { registerSW } from 'virtual:pwa-register';
 import { CONFIG, configSignature } from './config';
 import { sound } from './audio/sound';
+import { findFusions } from './core/bonds';
+import { advanceClock } from './core/clock';
 import { Field, clampPlacement, type Rotation } from './core/field';
 import { Game } from './core/game';
 import { randomSeed } from './core/tsumo';
 import { Keyboard, Pointer, TwoHand, type ControlHandlers } from './input/controls';
 import { ButtonPad } from './input/pad';
 import { SwipeControl } from './input/swipe';
-import { Renderer, type Cursor, type TurnAnimation } from './render/renderer';
 import {
   clearRecords,
-  getRanking,
+  exportRecords,
+  getHistory,
+  getTop,
+  hasOldRuns,
+  importRecords,
+  submitRecord,
+  type RunRecord,
+  type SavedRun,
+  type SubmitResult,
+} from './records';
+import { HistoryChart, bestSteps } from './render/history';
+import { Renderer, type Cursor, type TurnAnimation } from './render/renderer';
+import {
   loadOptions,
   saveOptions,
-  submitRecord,
   type Options,
-  type RunRecord,
 } from './storage';
 
 // ---------- DOM ----------
@@ -33,6 +44,7 @@ const ui = {
   keyhelp: $('keyhelp'),
   penalty: $('penalty'),
   undo: $<HTMLButtonElement>('undo'),
+  fast: $<HTMLButtonElement>('fast'),
   resultUndo: $<HTMLButtonElement>('result-undo'),
   menu: $('menu'),
   options: $('options'),
@@ -56,6 +68,7 @@ export function formatTime(ms: number): string {
   const c = cs % 100;
   return `${m}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
 }
+const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 const fmt = (n: number) => n.toLocaleString('en-US');
 const targetLabel = (t: number) => (t >= 10_000 ? `${t / 10_000}万` : fmt(t));
 
@@ -70,8 +83,12 @@ let game: Game | null = null;
 let cursor: Cursor = { x: 2, rot: 0 };
 let anim: TurnAnimation | null = null;
 let firedPops = 0;
+let firedLands = 0;
 let startAt = 0;
-let busyUntil = 0;
+/** この連鎖を早送りしているか（連鎖が終わると元に戻る） */
+let fastForward = false;
+/** 連鎖でタイムを止めていた時間の合計 */
+let frozenMs = 0;
 let endAt: number | null = null;
 let endHandled = false;
 let shownScore = 0;
@@ -82,12 +99,20 @@ let penaltyMs = 0;
 /** タッチ/マウスで「離すとキャンセル」の位置にいる */
 let cancelHint = false;
 let rankTarget = target;
+let rankView: 'list' | 'graph' = 'list';
+/** 以前の測り方（連鎖中もタイムが進む）の記録を見ているか */
+let rankOld = false;
+/** グラフの期間。日数か 'all' */
+let chartDays = '30';
+let rankRequest = 0;
 
 const renderer = new Renderer(canvas);
 
 // ---------- ゲーム操作 ----------
 function canControl(): boolean {
-  return mode === 'playing' && !!game && !game.finished && performance.now() >= busyUntil;
+  // 次のフレームを待たずに、連鎖が終わった瞬間から操作できるようにする
+  processAnimation(performance.now());
+  return mode === 'playing' && !!game && !game.finished && !anim;
 }
 
 function startGame(seed: number): void {
@@ -96,7 +121,9 @@ function startGame(seed: number): void {
   cursor = { x: 2, rot: 0 };
   anim = null;
   firedPops = 0;
-  busyUntil = 0;
+  firedLands = 0;
+  fastForward = false;
+  frozenMs = 0;
   endAt = null;
   endHandled = false;
   shownScore = 0;
@@ -115,7 +142,7 @@ function startGame(seed: number): void {
 }
 
 function canUndo(): boolean {
-  if (!game || !game.canUndo() || performance.now() < busyUntil) return false;
+  if (!game || !game.canUndo() || anim) return false;
   if (mode === 'playing') return true;
   // 窒息した直後（結果画面）からも戻せる
   return mode === 'result' && game.finished === 'dead';
@@ -170,10 +197,10 @@ function placeAt(x: number, rot: Rotation): void {
     f.removeAndFall(step.cleared);
     frames.push(f.clone());
   }
-  anim = { turn, before, frames, start: now };
+  anim = { turn, before, frames, clock: { elapsed: 0, at: now, frozen: 0 } };
+  fastForward = false;
   firedPops = 0;
-  busyUntil = now + turn.timeline.total;
-  if (turn.cleared || turn.dead) endAt = busyUntil;
+  firedLands = 0;
   sound.place();
 
   const nextRot = options.spawnRot === 'keep' ? rot : 0;
@@ -242,7 +269,8 @@ const handlers: ControlHandlers = {
     goMenu();
   },
   start() {
-    if (mode === 'menu' && ui.options.hidden && ui.ranking.hidden) startGame(chosenSeed());
+    if (isChaining()) startFastForward();
+    else if (mode === 'menu' && ui.options.hidden && ui.ranking.hidden) startGame(chosenSeed());
     else if (mode === 'result') startGame(game ? game.seed : chosenSeed());
   },
 };
@@ -267,15 +295,47 @@ function goMenu(): void {
   applyUpdateIfIdle();
 }
 
+/** 連鎖の途中か（この間はタイムが止まり、早送りできる） */
+function isChaining(): boolean {
+  if (!anim) return false;
+  const tl = anim.turn.timeline;
+  return tl.steps.length > 0 && anim.clock.elapsed >= tl.placeEnd && anim.clock.elapsed < tl.total;
+}
+
+/** 今の連鎖の速さ（倍率） */
+function chainRate(): number {
+  return options.chainSpeed * (fastForward ? CONFIG.FAST_FORWARD_RATE : 1);
+}
+
+function startFastForward(): void {
+  if (!anim || !isChaining()) return;
+  // ここまでは元の速さで進めてから切り替える
+  processAnimation(performance.now());
+  fastForward = true;
+}
+
 // ---------- 1フレームごとの処理 ----------
+function advanceAnimation(now: number): void {
+  if (!anim) return;
+  const before = anim.clock.frozen;
+  advanceClock(anim.clock, anim.turn.timeline, now, chainRate());
+  frozenMs += anim.clock.frozen - before;
+}
+
 function processAnimation(now: number): void {
   if (!anim || !game) return;
-  const e = now - anim.start;
+  advanceAnimation(now);
+  const e = anim.clock.elapsed;
   const steps = anim.turn.chain.steps;
   const tl = anim.turn.timeline;
+  // 着地するたびに、新しくつながった同じ色を結晶にする（0: 設置、i: i連鎖目の落下）
+  while (firedLands <= steps.length && e >= (firedLands ? tl.steps[firedLands - 1].fallEnd : tl.placeEnd)) {
+    fuse(firedLands, now);
+    firedLands++;
+  }
   while (firedPops < steps.length && e >= tl.steps[firedPops].popStart) {
     const step = steps[firedPops];
-    renderer.onPop(step, now);
+    renderer.onPop(step, now, chainRate());
     sound.pop(step.chain);
     revealedScore += step.score;
     revealedMaxChain = Math.max(revealedMaxChain, step.chain);
@@ -287,14 +347,31 @@ function processAnimation(now: number): void {
       sound.allClear();
     }
     revealedScore = game.score;
+    if (anim.turn.cleared || anim.turn.dead) endAt = anim.clock.at;
     anim = null;
   }
+}
+
+function fuse(land: number, now: number): void {
+  if (!anim) return;
+  const steps = anim.turn.chain.steps;
+  const moves = land ? steps[land - 1].falls : anim.turn.placeMoves;
+  // このあとすぐ消えるかたまりは、消える演出にまかせる
+  const popping = new Set(steps[land]?.cleared.map((c) => `${c.x},${c.y}`));
+  const groups = findFusions(anim.frames[land], moves, land === 0).filter(
+    ({ cells }) => !popping.has(`${cells[0].x},${cells[0].y}`),
+  );
+  groups.forEach((group, i) => {
+    renderer.onFuse(group, now);
+    // 2つ以上のかたまりが同時にできたら「ガキンガキン」と少しずらす。噛み合う瞬間に合わせて鳴らす
+    if (i < 3) sound.fuse(group.cells.length, 0.03 + i * 0.07);
+  });
 }
 
 function processEnd(now: number): void {
   if (!game || endAt === null || endHandled || now < endAt) return;
   endHandled = true;
-  const elapsed = endAt - startAt + penaltyMs;
+  const elapsed = endAt - startAt - frozenMs + penaltyMs;
   if (game.finished === 'cleared') {
     sound.clear();
     renderer.banner('CLEAR!', now, 1100);
@@ -307,12 +384,13 @@ function processEnd(now: number): void {
       date: new Date().toISOString(),
       controlScheme: options.controlScheme,
     };
-    const res = submitRecord(target, rec);
     const g = game;
-    window.setTimeout(() => {
+    // 保存が終わらなくても結果は出す
+    const saved = Promise.race([submitRecord(target, rec), wait(3000).then(() => null)]).catch(() => null);
+    void Promise.all([saved, wait(750)]).then(([res]) => {
       if (game !== g || !g.finished) return;
-      showResult('cleared', elapsed, res.rank, res.prevBest?.timeMs, res.prevSeedBest?.timeMs);
-    }, 750);
+      showResult('cleared', elapsed, res);
+    });
   } else {
     sound.dead();
     renderer.banner('窒息…', now, 1100);
@@ -325,8 +403,11 @@ function processEnd(now: number): void {
 }
 
 function updateHud(now: number, dt: number): void {
-  const elapsed = mode === 'menu' ? 0 : (endAt !== null && now >= endAt ? endAt : now) - startAt + penaltyMs;
+  const chaining = isChaining();
+  const until = endAt ?? (chaining && anim ? anim.clock.at : now);
+  const elapsed = mode === 'menu' ? 0 : until - startAt - frozenMs + penaltyMs;
   ui.time.textContent = formatTime(game ? elapsed : 0);
+  ui.time.classList.toggle('frozen', chaining);
   const real = revealedScore;
   shownScore += (real - shownScore) * Math.min(1, dt / 70);
   if (Math.abs(real - shownScore) < 1) shownScore = real;
@@ -345,6 +426,14 @@ function updateHud(now: number, dt: number): void {
     ui.undo.style.left = `${slot.left}px`;
     ui.undo.style.top = `${slot.bottom - h}px`;
     ui.undo.style.width = `${slot.width}px`;
+    // 早送りは「1手戻す」の上に置く。連打の勢いで1手戻してしまわないよう、間を空ける
+    ui.fast.hidden = !chaining;
+    ui.fast.setAttribute('aria-pressed', String(fastForward));
+    ui.fast.style.left = `${slot.left}px`;
+    ui.fast.style.width = `${slot.width}px`;
+    ui.fast.style.top = `${slot.bottom - h - 24 - ui.fast.offsetHeight}px`;
+  } else {
+    ui.fast.hidden = true;
   }
   ui.resultUndo.hidden = !(mode === 'result' && game?.finished === 'dead' && game.canUndo());
 }
@@ -400,8 +489,12 @@ function showOverlay(name: OverlayName | null): void {
   if (name === 'menu') $('start').focus();
 }
 
-function showResult(kind: 'cleared' | 'dead', elapsed: number, rank: number | null, prevBest?: number, prevSeedBest?: number): void {
+/** saved は保存した結果。窒息のときと、保存できなかったときは null */
+function showResult(kind: 'cleared' | 'dead', elapsed: number, saved: SubmitResult | null): void {
   if (!game) return;
+  const rank = saved?.rank;
+  const prevBest = saved?.prevBest?.timeMs;
+  const prevSeedBest = saved?.prevSeedBest?.timeMs;
   mode = 'result';
   const kindEl = $('result-kind');
   kindEl.textContent = kind === 'cleared' ? (rank === 1 ? 'NEW RECORD' : 'CLEAR') : '窒息';
@@ -409,7 +502,10 @@ function showResult(kind: 'cleared' | 'dead', elapsed: number, rank: number | nu
   $('result-time').textContent = formatTime(elapsed);
   const delta = $('result-delta');
   delta.className = 'result-delta';
-  if (kind === 'cleared') {
+  if (kind === 'cleared' && !saved) {
+    delta.textContent = '記録を保存できませんでした';
+    delta.classList.add('worse');
+  } else if (kind === 'cleared') {
     const parts: string[] = [];
     if (prevBest !== undefined) {
       const d = elapsed - prevBest;
@@ -479,7 +575,7 @@ function renderHowto(): void {
     swipe:
       '<b>タッチ（スワイプ）</b>　指を左右に動かして列、上か下にスワイプで設置。画面の左半分をタップで左回転、右半分をタップで右回転（列を決めている指を触れたままでもタップできる）',
   }[options.touchScheme];
-  const common = `${touch}<br><kbd>Q</kbd> 1手戻す(+5秒)　<kbd>R</kbd> リトライ　<kbd>N</kbd> 新しいシード　<kbd>Esc</kbd> メニュー`;
+  const common = `${touch}<br><b>連鎖中</b>　タイムは止まる。早送りボタンか<kbd>Space</kbd>で早送り<br><kbd>Q</kbd> 1手戻す(+5秒)　<kbd>R</kbd> リトライ　<kbd>N</kbd> 新しいシード　<kbd>Esc</kbd> メニュー`;
   const key = options.controlScheme === 'arrow' ? arrow : direct;
   ui.howto.innerHTML = `${key}<br>${common}`;
   ui.keyhelp.innerHTML = `${key.replace('<b>キーボード</b>　', '')}<br><kbd>Q</kbd>/<kbd>BS</kbd> 1手戻す(+5秒)<br><kbd>R</kbd> リトライ　<kbd>N</kbd> 新シード<br><kbd>Esc</kbd> メニュー`;
@@ -517,6 +613,9 @@ function applyOptions(): void {
   const flick = $<HTMLInputElement>('opt-flick');
   flick.value = String(options.flickThreshold);
   $('opt-flick-out').textContent = `${options.flickThreshold}px`;
+  const speed = $<HTMLInputElement>('opt-speed');
+  speed.value = String(options.chainSpeed);
+  $('opt-speed-out').textContent = `${options.chainSpeed}倍`;
   const vol = $<HTMLInputElement>('opt-volume');
   vol.value = String(options.sfxVolume);
   $('opt-volume-out').textContent = `${Math.round(options.sfxVolume * 100)}%`;
@@ -524,7 +623,22 @@ function applyOptions(): void {
   saveOptions(options);
 }
 
-function renderRanking(): void {
+/** 押したものだけが選ばれた状態になるよう、ボタンの列の表示を合わせる */
+function markSelected(id: string, value: string): void {
+  for (const b of $(id).querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+    b.setAttribute('aria-pressed', String(b.dataset.value === value));
+  }
+}
+
+const chart = new HistoryChart<SavedRun>($<HTMLCanvasElement>('rank-chart'), (r) => {
+  const d = r && new Date(r.date);
+  $('chart-detail').textContent =
+    r && d
+      ? `${formatTime(r.timeMs)}　${d.toLocaleDateString('ja-JP')} ${d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}　シード ${r.seed}　${r.maxChain}連鎖　${r.moves}手　戻し ${r.undos ?? 0}`
+      : '点をタップすると、その回の記録が出ます';
+});
+
+async function renderRanking(): Promise<void> {
   ui.rankTabs.replaceChildren(
     ...CONFIG.TARGETS.map((t) => {
       const b = document.createElement('button');
@@ -534,13 +648,51 @@ function renderRanking(): void {
       b.setAttribute('aria-pressed', String(t === rankTarget));
       b.addEventListener('click', () => {
         rankTarget = t;
-        renderRanking();
+        void renderRanking();
       });
       return b;
     }),
   );
   ui.rankNote.hidden = configSignature() === 'default';
-  const list = getRanking(rankTarget);
+  markSelected('rank-view', rankView);
+  markSelected('rank-rule', rankOld ? 'old' : 'now');
+  markSelected('chart-days', chartDays);
+  $('rank-list').hidden = rankView !== 'list';
+  $('rank-graph').hidden = rankView !== 'graph';
+
+  // 読み込んでいる間に別のタブが選ばれたら、古いほうの結果は捨てる
+  const request = ++rankRequest;
+  try {
+    const [old, runs] = await Promise.all([
+      hasOldRuns(),
+      rankView === 'list' ? getTop(rankTarget, rankOld, 10) : getHistory(rankTarget, rankOld),
+    ]);
+    if (request !== rankRequest) return;
+    $('rank-rule').hidden = !old;
+    if (rankView === 'list') renderRankList(runs);
+    else renderRankGraph(runs);
+  } catch {
+    if (request === rankRequest) rankStatus('記録を読み込めませんでした。プライベートモードでは保存できないことがあります', true);
+  }
+}
+
+function renderRankGraph(runs: SavedRun[]): void {
+  const days = chartDays === 'all' ? null : Number(chartDays);
+  chart.set(runs, days);
+  const best = bestSteps(runs).at(-1);
+  $('chart-summary').textContent = best
+    ? `この期間 ${fmt(chart.count)}回　全部で ${fmt(runs.length)}回　自己ベスト ${formatTime(best.timeMs)}`
+    : 'まだ記録がありません。クリアすると、ここに点が増えていきます';
+  $('chart-body').hidden = !best;
+}
+
+function rankStatus(text: string, bad = false): void {
+  const el = $('rank-status');
+  el.textContent = text;
+  el.classList.toggle('bad', bad);
+}
+
+function renderRankList(list: SavedRun[]): void {
   if (list.length === 0) {
     ui.rankBody.innerHTML = '<tr><td class="empty" colspan="7">まだ記録がありません。最初の1本を走ろう。</td></tr>';
     return;
@@ -577,14 +729,57 @@ $('open-options').addEventListener('click', () => showOverlay('options'));
 $('close-options').addEventListener('click', () => showOverlay('menu'));
 $('open-ranking').addEventListener('click', () => {
   rankTarget = target;
-  renderRanking();
+  rankStatus('');
+  void renderRanking();
   showOverlay('ranking');
 });
 $('close-ranking').addEventListener('click', () => showOverlay('menu'));
+$('ranking').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('.seg-btn[data-value]');
+  if (!b) return;
+  const value = b.dataset.value!;
+  if (b.parentElement!.id === 'rank-view') rankView = value as typeof rankView;
+  if (b.parentElement!.id === 'rank-rule') rankOld = value === 'old';
+  if (b.parentElement!.id === 'chart-days') chartDays = value;
+  void renderRanking();
+});
+$('export-records').addEventListener('click', async () => {
+  try {
+    const { text, count } = await exportRecords();
+    if (!count) return rankStatus('書き出す記録がありません');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = `dopapuyo-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    rankStatus(`${fmt(count)}件の記録を書き出しました`);
+  } catch {
+    rankStatus('書き出せませんでした', true);
+  }
+});
+const importFile = $<HTMLInputElement>('import-file');
+$('import-records').addEventListener('click', () => importFile.click());
+importFile.addEventListener('change', async () => {
+  const file = importFile.files?.[0];
+  importFile.value = ''; // 同じファイルをもう一度選べるように
+  if (!file) return;
+  try {
+    const added = await importRecords(await file.text());
+    rankStatus(added ? `${fmt(added)}件の記録を読み込みました` : '新しい記録はありませんでした');
+    await renderRanking();
+  } catch (e) {
+    rankStatus(e instanceof Error && e.message ? e.message : '読み込めませんでした', true);
+  }
+});
 $('retry').addEventListener('click', () => handlers.retry());
 $('new-seed').addEventListener('click', () => handlers.newSeed());
 $('to-menu').addEventListener('click', goMenu);
 ui.undo.addEventListener('click', undo);
+// 押した瞬間に効かせる
+ui.fast.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  startFastForward();
+});
 ui.resultUndo.addEventListener('click', undo);
 
 for (const b of $('opt-scheme').querySelectorAll<HTMLButtonElement>('.seg-btn')) {
@@ -619,6 +814,10 @@ $<HTMLInputElement>('opt-flick').addEventListener('input', (e) => {
   options = { ...options, flickThreshold: Number((e.target as HTMLInputElement).value) };
   applyOptions();
 });
+$<HTMLInputElement>('opt-speed').addEventListener('input', (e) => {
+  options = { ...options, chainSpeed: Number((e.target as HTMLInputElement).value) };
+  applyOptions();
+});
 $<HTMLInputElement>('opt-volume').addEventListener('input', (e) => {
   options = { ...options, sfxVolume: Number((e.target as HTMLInputElement).value) };
   applyOptions();
@@ -626,16 +825,19 @@ $<HTMLInputElement>('opt-volume').addEventListener('input', (e) => {
   sound.pop(3);
 });
 const clearBtn = $<HTMLButtonElement>('clear-records');
-clearBtn.addEventListener('click', () => {
+clearBtn.addEventListener('click', async () => {
   if (clearBtn.dataset.armed === 'true') {
-    clearRecords();
     clearBtn.dataset.armed = 'false';
-    clearBtn.textContent = '削除しました';
+    clearBtn.textContent = await clearRecords().then(
+      () => '削除しました',
+      () => '削除できませんでした',
+    );
     return;
   }
   clearBtn.dataset.armed = 'true';
   clearBtn.textContent = 'もう一度押すと削除';
   window.setTimeout(() => {
+    if (clearBtn.dataset.armed !== 'true') return;
     clearBtn.dataset.armed = 'false';
     clearBtn.textContent = '記録をすべて削除';
   }, 3000);

@@ -17,9 +17,14 @@
 | 4 | [04_core_field.md](04_core_field.md) | `src/core/field.ts` | 盤面（置く・つながりを探す・消して詰める） |
 | 5 | [05_core_chain.md](05_core_chain.md) | `src/core/chain.ts` | 連鎖を最後まで解決する |
 | 6 | [06_core_game.md](06_core_game.md) | `src/core/game.ts` | 1ゲームの進行、1手戻す、演出の時刻表 |
-| 7 | [07_storage.md](07_storage.md) | `src/storage.ts` | オプションとランキングの保存 |
+| 23 | [23_core_bonds.md](23_core_bonds.md) | `src/core/bonds.ts` | 同じ色のつながりを調べる（見た目用） |
+| 24 | [24_core_clock.md](24_core_clock.md) | `src/core/clock.ts` | 1手の時計。連鎖中はタイムを止める |
+| 7 | [07_storage.md](07_storage.md) | `src/storage.ts` | オプションの保存 |
+| 25 | [25_records.md](25_records.md) | `src/records.ts` | 記録の保存（IndexedDB） |
+| 26 | [26_render_history.md](26_render_history.md) | `src/render/history.ts` | 記録のグラフ |
 | 8 | [08_audio_sound.md](08_audio_sound.md) | `src/audio/sound.ts` | 効果音の合成（キィン音） |
 | 9 | [09_render_gems.md](09_render_gems.md) | `src/render/gems.ts` | 宝石ぷよ1個の絵 |
+| 27 | [27_render_shapes.md](27_render_shapes.md) | `src/render/shapes.ts` | いびつな結晶と、割れたガラスの形を乱数で作る |
 | 10 | [10_render_renderer.md](10_render_renderer.md) | `src/render/renderer.ts` | 盤面・アニメーション・エフェクトの描画 |
 | 11 | [11_input_controls.md](11_input_controls.md) | `src/input/controls.ts` | キーボード・タッチ入力 |
 | 21 | [21_input_pad.md](21_input_pad.md) | `src/input/pad.ts` | タッチ操作のボタン方式（置き方22パターンのボタン） |
@@ -61,10 +66,12 @@
 1. **入力**: ↓キーを押す → `controls.ts` の `Keyboard` が `handlers.place()` を呼ぶ
 2. **置く**: `main.ts` の `placeAt()` が `game.place(x, rot)` を呼ぶ
 3. **ルールの計算**（一瞬で終わる）: `game.ts` → `field.place()` で置く → `chain.ts` の `resolveChain()` で「探す → 消す → 詰める」を消えなくなるまでくり返す → `scoring.ts` で各連鎖の得点 → `buildTimeline()` で演出の時刻表
-4. **演出の準備**: `main.ts` が各段階の盤面を作り、`busyUntil`（操作できない期限）と、クリア・窒息なら `endAt`（タイム確定の時刻）を決める
+4. **演出の準備**: `main.ts` が各段階の盤面を作り、1手の時計（`clock.ts`）を0から始める
 5. **毎フレーム**（約60回/秒）: `main.ts` の `frame()` が
+   - 時計を進める。連鎖中はタイムを止め、オプションの速さや早送りを反映する
+   - 着地したら、新しくつながった同じ色を結晶にする（ガキン音）
    - 連鎖が消える時刻を過ぎたら、破片・キィン音・スコア加算を出す（`processAnimation`）
-   - 終了時刻を過ぎたら、記録を保存して結果画面を出す（`processEnd`）
+   - 最後の手の演出が終わったら `endAt`（終了時刻）を決め、記録を保存して結果画面を出す（`processEnd`）
    - 上部の表示を更新する（`updateHud`）
    - `renderer.render()` が、経過時間から「今どの場面か」を計算して描く
 

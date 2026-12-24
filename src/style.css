@@ -736,3 +736,76 @@ input[type='range'] {
 .swipe-mode .hud {
   touch-action: none;
 }
+
+/* ---------- 連鎖中の早送り ---------- */
+/* 形は「1手戻す」と同じ。押しやすいよう少し高くする */
+.fast-btn {
+  padding: 14px 2px;
+  border-color: var(--gold);
+}
+
+.fast-btn[aria-pressed='true'] {
+  background: rgba(214, 190, 140, 0.28);
+}
+
+/* 連鎖中はタイムが止まっていることを色で知らせる */
+#time.frozen {
+  color: #9fe8ff;
+}
+
+/* ---------- 記録のグラフ ---------- */
+.graph {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#rank-chart {
+  display: block;
+  width: 100%;
+  height: clamp(190px, 34vh, 300px);
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.chart-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#chart-detail {
+  min-height: 3.2em;
+  color: var(--text);
+}
+
+#rank-status:empty {
+  display: none;
+}
+
+#rank-status.bad {
+  color: var(--bad);
+}
+
+/* 凡例の印。色は render/history.ts と同じ */
+.key {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+
+.key.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4f86f0;
+}
+
+.key.line {
+  width: 16px;
+  height: 2px;
+  margin-left: 12px;
+  background: #c98f1a;
+}

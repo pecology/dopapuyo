@@ -1141,3 +1141,98 @@ PC のときの見た目の調整。
 
 スワイプ方式では画面のどこでもスワイプやタップを使うので、上部の表示（`.hud`）の上で上下にスワイプしても、ページを引っぱって再読み込みなどが起きないようにする（盤面の canvas には最初から同じ指定がある）。
 `.swipe-mode` は、スワイプ方式のときに `main.ts` が `body` に付けるクラス。
+## 連鎖中の早送りとタイム
+
+**L739–754**
+
+```css
+739 | 
+740 | /* ---------- 連鎖中の早送り ---------- */
+741 | /* 形は「1手戻す」と同じ。押しやすいよう少し高くする */
+742 | .fast-btn {
+743 |   padding: 14px 2px;
+744 |   border-color: var(--gold);
+745 | }
+746 | 
+747 | .fast-btn[aria-pressed='true'] {
+748 |   background: rgba(214, 190, 140, 0.28);
+749 | }
+750 | 
+751 | /* 連鎖中はタイムが止まっていることを色で知らせる */
+752 | #time.frozen {
+753 |   color: #9fe8ff;
+754 | }
+```
+
+- `.fast-btn` … 早送りボタン。「1手戻す」の見た目（`.undo-btn`）に重ねて使い、少し高くして押しやすくする。
+- `[aria-pressed='true']` … 早送り中は背景を明るくする。
+- `#time.frozen` … 連鎖中はタイムを水色にして、止まっていることを知らせる。
+
+## 記録のグラフ
+
+**L755–811**
+
+```css
+755 | 
+756 | /* ---------- 記録のグラフ ---------- */
+757 | .graph {
+758 |   display: flex;
+759 |   flex-direction: column;
+760 |   gap: 10px;
+761 | }
+762 | 
+763 | #rank-chart {
+764 |   display: block;
+765 |   width: 100%;
+766 |   height: clamp(190px, 34vh, 300px);
+767 |   cursor: crosshair;
+768 |   touch-action: pan-y;
+769 | }
+770 | 
+771 | .chart-text {
+772 |   margin: 0;
+773 |   font-size: 12.5px;
+774 |   line-height: 1.6;
+775 |   color: var(--muted);
+776 |   font-variant-numeric: tabular-nums;
+777 | }
+778 | 
+779 | #chart-detail {
+780 |   min-height: 3.2em;
+781 |   color: var(--text);
+782 | }
+783 | 
+784 | #rank-status:empty {
+785 |   display: none;
+786 | }
+787 | 
+788 | #rank-status.bad {
+789 |   color: var(--bad);
+790 | }
+791 | 
+792 | /* 凡例の印。色は render/history.ts と同じ */
+793 | .key {
+794 |   display: inline-block;
+795 |   vertical-align: middle;
+796 |   margin-right: 5px;
+797 | }
+798 | 
+799 | .key.dot {
+800 |   width: 8px;
+801 |   height: 8px;
+802 |   border-radius: 50%;
+803 |   background: #4f86f0;
+804 | }
+805 | 
+806 | .key.line {
+807 |   width: 16px;
+808 |   height: 2px;
+809 |   margin-left: 12px;
+810 |   background: #c98f1a;
+811 | }
+```
+
+- `#rank-chart` … グラフを描く canvas。高さは画面の34%で、190〜300pxに収める。`touch-action: pan-y` で、グラフの上でも縦にスクロールできる。
+- `#chart-detail` … 選んだ点の記録。文字が出ても画面がずれないよう、2行ぶんの高さを取っておく。
+- `.key` … 凡例の印。点と線で、グラフと同じ色・形にする。
+

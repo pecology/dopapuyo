@@ -1,9 +1,20 @@
 import { COLS, CONFIG, DEATH_COL, VISIBLE_ROWS } from '../config';
+import { LINK_DOWN, LINK_LEFT, LINK_RIGHT, LINK_UP, linkMask, type Bond, type FusedGroup } from '../core/bonds';
 import type { ChainStep } from '../core/chain';
+import type { TurnClock } from '../core/clock';
 import { CHILD_DX, Field, clampPlacement, type Move, type Rotation } from '../core/field';
 import type { TurnResult } from '../core/game';
 import type { Pair } from '../core/tsumo';
-import { clearGemCache, drawSparkle, gemSprite, gemStyle } from './gems';
+import {
+  CRYSTAL_SCALE,
+  CRYSTAL_VARIANTS,
+  clearGemCache,
+  crystalSprite,
+  drawSparkle,
+  gemSprite,
+  gemStyle,
+} from './gems';
+import { centroid, shatter, type Point } from './shapes';
 
 export interface TurnAnimation {
   turn: TurnResult;
@@ -11,7 +22,7 @@ export interface TurnAnimation {
   before: Field;
   /** frames[0]: 設置直後 / frames[i]: i連鎖目の消去・落下後 */
   frames: Field[];
-  start: number;
+  clock: TurnClock;
 }
 
 export interface Cursor {
@@ -40,9 +51,14 @@ interface Particle {
   maxLife: number;
   size: number;
   color: string;
-  kind: 'shard' | 'spark';
+  kind: 'shard' | 'spark' | 'glass';
   rot: number;
   vr: number;
+  /** ガラスの破片の形（重心が原点、px） */
+  shape?: Point[];
+  /** ガラスの破片が裏返りながら回る角度と速さ */
+  tumble?: number;
+  vt?: number;
 }
 
 interface Popup {
@@ -53,6 +69,27 @@ interface Popup {
   born: number;
   allClearBonus: boolean;
 }
+
+/** 噛み合う瞬間の演出。born は噛み合い始めた時刻 */
+interface Fusion {
+  group: FusedGroup;
+  born: number;
+  /** 継ぎ目ごとに噴き出す結晶の針。角度・長さ（マス単位）・太さは毎回ばらばら */
+  needles: { angle: number; length: number; width: number }[][];
+}
+
+/** 離れた位置から噛み合うまでの時間 */
+const FUSE_SNAP_MS = 50;
+/** 噛み合った後の光と針が消えるまでの時間 */
+const FUSE_GLOW_MS = 300;
+/** 針が伸びきるまでの時間 */
+const NEEDLE_MS = 45;
+/** 消えるとき、ひびが走ってから砕けるまで（消去演出の時間に対する割合） */
+const CRACK = 0.35;
+/** 破片の数の上限。大連鎖でも重くならないよう、古いものから消す */
+const MAX_PARTICLES = 500;
+/** 光が塊の中を1マス伝わる時間 */
+const FUSE_WAVE_MS = 35;
 
 /** 盤面の上の操作ペア表示エリア（軸ぷよは常に中段） */
 const SPAWN_ROWS = 3;
@@ -74,6 +111,13 @@ export class Renderer {
   private nx = 0;
   private particles: Particle[] = [];
   private popups: Popup[] = [];
+  private fusions: Fusion[] = [];
+  /** マスごとの結晶の形。固まるたびに乱数で選び直す */
+  private variants = new Map<number, number>();
+  /** 消えているマスのひびの入り方。砕けた破片と同じ形 */
+  private cracks = new Map<number, Point[][]>();
+  /** 全マスを描いた後に重ねる絵 */
+  private later: (() => void)[] = [];
   private shakeUntil = 0;
   private shakeAmp = 0;
   private flashUntil = 0;
@@ -138,7 +182,10 @@ export class Renderer {
 
   // ---------- エフェクトのきっかけ（アプリから呼ぶ） ----------
 
-  onPop(step: ChainStep, now: number): void {
+  /** rate は連鎖の速さ。砕ける瞬間を、消える演出に合わせるのに使う */
+  onPop(step: ChainStep, now: number, rate = 1): void {
+    const wait = (CONFIG.CHAIN_POP_MS * CRACK) / rate / 1000;
+    this.cracks.clear();
     const s = this.s;
     let sx = 0;
     let sy = 0;
@@ -148,19 +195,45 @@ export class Renderer {
       sx += px;
       sy += py;
       const st = gemStyle(step.clearedColors[i]);
-      const shards = 5 + Math.min(step.chain, 10);
+      const pieces = shatter(Math.random);
+      this.cracks.set(key(c.x, c.y), pieces);
+      const power = 1 + Math.min(step.chain, 12) * 0.06;
+      for (const piece of pieces) {
+        const [mx, my] = centroid(piece);
+        // 割れた所から外へ。外側の破片ほど勢いよく飛ぶ
+        const a = Math.atan2(my, mx) + (Math.random() - 0.5) * 0.7;
+        const v = s * (2 + Math.hypot(mx, my) * 11 + Math.random() * 3) * power;
+        this.particles.push({
+          x: px + mx * s,
+          y: py + my * s,
+          vx: Math.cos(a) * v,
+          vy: Math.sin(a) * v - s * 2.4,
+          life: -wait,
+          maxLife: 0.45 + Math.random() * 0.4,
+          size: 0,
+          color: [st.light, st.mid, st.mid, st.dark][Math.floor(Math.random() * 4)],
+          kind: 'glass',
+          rot: 0,
+          vr: (Math.random() - 0.5) * 16,
+          shape: piece.map(([x, y]): Point => [(x - mx) * s, (y - my) * s]),
+          tumble: 0,
+          vt: 6 + Math.random() * 16,
+        });
+      }
+      // 細かいガラスの粉
+      const shards = 4 + Math.min(step.chain, 8);
       for (let k = 0; k < shards; k++) {
         const a = Math.random() * Math.PI * 2;
-        const v = (0.6 + Math.random() * 1.6) * s * (1 + step.chain * 0.08);
+        const v = (2 + Math.random() * 6) * s * power;
         this.particles.push({
           x: px,
           y: py,
           vx: Math.cos(a) * v,
           vy: Math.sin(a) * v - s * 1.2,
-          life: 0,
-          maxLife: 0.45 + Math.random() * 0.4,
-          size: s * (0.08 + Math.random() * 0.1),
-          color: Math.random() < 0.35 ? st.light : st.mid,
+          life: -wait,
+          maxLife: 0.25 + Math.random() * 0.35,
+          size: s * (0.03 + Math.random() * 0.05),
+          color: Math.random() < 0.5 ? '#ffffff' : st.light,
           kind: 'shard',
           rot: Math.random() * Math.PI,
           vr: (Math.random() - 0.5) * 20,
@@ -182,6 +255,7 @@ export class Renderer {
         });
       }
     });
+    this.particles.splice(0, this.particles.length - MAX_PARTICLES);
     const n = step.cleared.length;
     this.popups.push({ x: sx / n, y: sy / n, chain: step.chain, score: step.score, born: now, allClearBonus: step.allClearBonusApplied });
     // 揺れは控えめに: 連鎖数に比例して少しずつ強くし、上限を低めに抑える
@@ -193,6 +267,65 @@ export class Renderer {
     }
   }
 
+  /** 同じ色がつながって結晶になった。塊が大きいほど派手に */
+  onFuse(group: FusedGroup, now: number): void {
+    const s = this.s;
+    const power = Math.min(1, (group.cells.length - 1) / 4);
+    // かたまりごと結晶し直す
+    for (const c of group.cells) this.variants.set(key(c.x, c.y), Math.floor(Math.random() * CRYSTAL_VARIANTS));
+    const needles = group.bonds.map((b) => {
+      const along = b.x === b.px ? 0 : Math.PI / 2;
+      return Array.from({ length: 9 + Math.round(power * 5) }, (_, i) => {
+        // 最初の2本は継ぎ目に沿ってまっすぐ長く、残りは継ぎ目の向きに寄せてばらばらに
+        const main = i < 2;
+        const spread = main ? 0.12 : 1.9;
+        return {
+          angle: along + (i % 2) * Math.PI + (Math.random() - 0.5) * spread,
+          length: main ? 1.15 + Math.random() * 0.35 + power * 0.6 : 0.4 + Math.random() * (0.55 + power * 0.5),
+          width: main ? 0.05 : 0.02 + Math.random() * 0.03,
+        };
+      });
+    });
+    this.fusions.push({ group, born: now, needles });
+    const st = gemStyle(group.color);
+    for (const b of group.bonds) {
+      const { x, y } = this.seamCenter(b);
+      // 継ぎ目に沿って破片が飛ぶ
+      const along = b.x === b.px ? 0 : Math.PI / 2;
+      const count = 5 + Math.round(power * 5);
+      for (let i = 0; i < count; i++) {
+        const a = along + (i % 2) * Math.PI + (Math.random() - 0.5) * 0.9;
+        const v = s * (2.2 + Math.random() * 3) * (0.8 + power * 0.5);
+        this.particles.push({
+          x,
+          y,
+          vx: Math.cos(a) * v,
+          vy: Math.sin(a) * v,
+          // life が負の間は、噛み合うまで待っている
+          life: -FUSE_SNAP_MS / 1000,
+          maxLife: 0.18 + Math.random() * 0.16,
+          size: s * (0.05 + Math.random() * 0.07),
+          color: i % 3 === 0 ? '#ffffff' : st.light,
+          kind: 'shard',
+          rot: Math.random() * Math.PI,
+          vr: (Math.random() - 0.5) * 24,
+        });
+      }
+    }
+    // 連鎖の揺れより強くはしない
+    if (now >= this.shakeUntil) {
+      this.shakeAmp = s * (0.02 + 0.025 * power);
+      this.shakeUntil = now + FUSE_SNAP_MS + 50;
+    }
+  }
+
+  private seamCenter(b: Bond): { x: number; y: number } {
+    return {
+      x: (this.cellX(b.x) + this.cellX(b.px)) / 2 + this.s / 2,
+      y: (this.cellY(b.y) + this.cellY(b.py)) / 2 + this.s / 2,
+    };
+  }
+
   banner(text: string, now: number, ms = 900): void {
     this.bannerText = text;
     this.bannerStart = now;
@@ -202,6 +335,8 @@ export class Renderer {
   clearEffects(): void {
     this.particles = [];
     this.popups = [];
+    this.fusions = [];
+    this.cracks.clear();
     this.shakeUntil = 0;
     this.flashUntil = 0;
     this.bannerUntil = 0;
@@ -213,6 +348,7 @@ export class Renderer {
     const g = this.g;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, this.w, this.h);
+    this.fusions = this.fusions.filter((f) => now - f.born < FUSE_SNAP_MS + FUSE_GLOW_MS + 12 * FUSE_WAVE_MS);
 
     let ox = 0;
     let oy = 0;
@@ -229,7 +365,9 @@ export class Renderer {
     // 盤面
     g.save();
     g.beginPath();
-    g.rect(this.fx, this.fy, this.s * COLS, this.s * VISIBLE_ROWS);
+    // 上は落ちてくるぷよを隠すため盤面どおり。横と下は、結晶の角や針が枠から飛び出せるよう広げる
+    const out = this.s;
+    g.rect(this.fx - out, this.fy, this.s * COLS + out * 2, this.s * VISIBLE_ROWS + out);
     g.clip();
     if (st.anim) this.drawAnimation(st.anim, now);
     else this.drawStatic(st.field, now);
@@ -303,56 +441,61 @@ export class Renderer {
     g.setLineDash([]);
   }
 
-  private drawGem(color: number, px: number, py: number, scale = 1, alpha = 1): void {
+  private drawGem(color: number, px: number, py: number, scale = 1, alpha = 1, mask = 0, variant = 0): void {
     const s = this.s;
     const size = Math.round(s * this.dpr);
-    const sprite = gemSprite(color, size);
     const g = this.g;
     if (alpha !== 1) g.globalAlpha = alpha;
-    const d = s * scale;
+    // つながっていなければ丸い宝石、つながっていればマスからはみ出す結晶
+    const sprite = mask ? crystalSprite(color, mask, variant, size) : gemSprite(color, size);
+    const d = s * scale * (mask ? CRYSTAL_SCALE : 1);
     g.drawImage(sprite, px + (s - d) / 2, py + (s - d) / 2, d, d);
     if (alpha !== 1) g.globalAlpha = 1;
   }
 
-  /** 隣り合う同色の宝石をつなぐ光の帯 */
-  private drawLinks(field: Field, skip: Set<number>): void {
-    const g = this.g;
-    const s = this.s;
-    for (let x = 0; x < COLS; x++) {
-      const h = Math.min(field.height(x), VISIBLE_ROWS);
-      for (let y = 0; y < h; y++) {
-        if (skip.has(key(x, y))) continue;
-        const c = field.get(x, y)!;
-        const st = gemStyle(c);
-        g.fillStyle = st.mid;
-        g.globalAlpha = 0.55;
-        if (x + 1 < COLS && y < field.height(x + 1) && field.get(x + 1, y) === c && !skip.has(key(x + 1, y))) {
-          g.fillRect(this.cellX(x) + s / 2, this.cellY(y) + s * 0.32, s, s * 0.36);
-        }
-        if (y + 1 < h && field.get(x, y + 1) === c && !skip.has(key(x, y + 1))) {
-          g.fillRect(this.cellX(x) + s * 0.32, this.cellY(y + 1) + s / 2, s * 0.36, s);
-        }
-        g.globalAlpha = 1;
+  private drawStatic(field: Field, now: number, skip = new Set<number>(), popping?: Map<number, number>): void {
+    const skipped = (x: number, y: number) => skip.has(key(x, y));
+    // 噛み合う直前のマス: まだつながっていない向きと、相手から離れているずれ
+    const opening = new Map<number, { mask: number; dx: number; dy: number }>();
+    for (const f of this.fusions) {
+      const t = (now - f.born) / FUSE_SNAP_MS;
+      if (t >= 1) continue;
+      const gap = this.s * 0.18 * (1 - t * t * t * t);
+      for (const b of f.group.bonds) {
+        const dx = b.px - b.x;
+        const dy = b.py - b.y;
+        const [mine, theirs] =
+          dx > 0
+            ? [LINK_RIGHT, LINK_LEFT]
+            : dx < 0
+              ? [LINK_LEFT, LINK_RIGHT]
+              : dy < 0
+                ? [LINK_DOWN, LINK_UP]
+                : [LINK_UP, LINK_DOWN];
+        const o = opening.get(key(b.x, b.y)) ?? { mask: 0, dx: 0, dy: 0 };
+        opening.set(key(b.x, b.y), { mask: o.mask | mine, dx: o.dx - dx * gap, dy: o.dy + dy * gap });
+        const p = opening.get(key(b.px, b.py)) ?? { mask: 0, dx: 0, dy: 0 };
+        opening.set(key(b.px, b.py), { ...p, mask: p.mask | theirs });
       }
     }
-  }
 
-  private drawStatic(field: Field, now: number, skip = new Set<number>(), popping?: Map<number, number>): void {
-    this.drawLinks(field, popping ? new Set([...skip, ...popping.keys()]) : skip);
     for (let x = 0; x < COLS; x++) {
       const h = Math.min(field.height(x), VISIBLE_ROWS);
       for (let y = 0; y < h; y++) {
         const k = key(x, y);
         if (skip.has(k)) continue;
         const c = field.get(x, y)!;
-        const px = this.cellX(x);
-        const py = this.cellY(y);
+        const o = popping ? undefined : opening.get(k);
+        const px = this.cellX(x) + (o?.dx ?? 0);
+        const py = this.cellY(y) + (o?.dy ?? 0);
+        const mask = linkMask(field, x, y, skipped) & ~(o?.mask ?? 0);
         const p = popping?.get(k);
         if (p !== undefined) {
-          this.drawPopping(c, px, py, p);
+          this.drawPopping(c, px, py, p, mask, k);
           continue;
         }
-        this.drawGem(c, px, py);
+        this.drawGem(c, px, py, 1, 1, mask, this.variant(k));
+        if (mask & LINK_RIGHT && mask & LINK_UP) this.drawCore(field, x, y, c, skipped);
         // ときどき走るきらめき
         const phase = ((x * 7.13 + y * 3.71 + c * 1.9) % 4.7) * 1000;
         const t = (now + phase) % 4200;
@@ -362,22 +505,131 @@ export class Renderer {
         }
       }
     }
+    this.drawFusions(field, now, skipped, popping);
   }
 
-  private drawPopping(color: number, px: number, py: number, p: number): void {
-    // 膨らんで白く光り、砕ける
-    const scale = p < 0.5 ? 1 + p * 0.5 : 1.25 * (1 - (p - 0.5) * 2);
-    this.drawGem(color, px, py, Math.max(0, scale), 1);
+  private variant(k: number): number {
+    return this.variants.get(k) ?? k % CRYSTAL_VARIANTS;
+  }
+
+  /** 2×2 で固まったとき、4マスの真ん中にできるすき間を小さな結晶で埋める */
+  private drawCore(field: Field, x: number, y: number, c: number, skipped: (x: number, y: number) => boolean): void {
+    if (!(linkMask(field, x + 1, y, skipped) & LINK_UP) || !(linkMask(field, x, y + 1, skipped) & LINK_RIGHT)) return;
     const g = this.g;
+    const cx = this.cellX(x + 1);
+    const cy = this.cellY(y);
+    const r = this.s * 0.16;
+    this.later.push(() => {
+      g.fillStyle = gemStyle(c).light;
+      g.beginPath();
+      g.moveTo(cx, cy - r);
+      g.lineTo(cx + r, cy);
+      g.lineTo(cx, cy + r);
+      g.lineTo(cx - r, cy);
+      g.closePath();
+      g.fill();
+    });
+  }
+
+  /** 噛み合った後の光: 塊の中を伝わる輝き、継ぎ目の閃光、結晶の針 */
+  private drawFusions(
+    field: Field,
+    now: number,
+    skipped: (x: number, y: number) => boolean,
+    popping?: Map<number, number>,
+  ): void {
+    // 隣のマスを描き終えてからでないと隠れるもの
+    for (const draw of this.later) draw();
+    this.later = [];
+
+    const g = this.g;
+    const s = this.s;
+    const gone = (x: number, y: number, c: number) =>
+      skipped(x, y) || popping?.has(key(x, y)) || y >= field.height(x) || field.get(x, y) !== c;
     g.save();
     g.globalCompositeOperation = 'lighter';
-    g.globalAlpha = Math.sin(Math.min(1, p * 1.4) * Math.PI) * 0.8;
-    const r = this.s * 0.5 * Math.max(0.1, scale);
-    const grad = g.createRadialGradient(px + this.s / 2, py + this.s / 2, 0, px + this.s / 2, py + this.s / 2, r);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grad;
-    g.fillRect(px - this.s * 0.2, py - this.s * 0.2, this.s * 1.4, this.s * 1.4);
+    for (const f of this.fusions) {
+      const { color, cells, bonds } = f.group;
+      const power = Math.min(1, (cells.length - 1) / 4);
+      const e = now - f.born - FUSE_SNAP_MS;
+      if (e < 0) continue;
+      for (const c of cells) {
+        const t = (e - c.dist * FUSE_WAVE_MS) / FUSE_GLOW_MS;
+        if (t < 0 || t >= 1 || gone(c.x, c.y, color)) continue;
+        const a = (1 - t) * (1 - t);
+        const mask = linkMask(field, c.x, c.y, skipped);
+        // 同じ絵を加算で重ねて、結晶そのものを内側から光らせる
+        const v = this.variant(key(c.x, c.y));
+        this.drawGem(color, this.cellX(c.x), this.cellY(c.y), 1, a, mask, v);
+        this.drawGem(color, this.cellX(c.x), this.cellY(c.y), 1, a * (0.5 + 0.5 * power), mask, v);
+      }
+      const t = e / FUSE_GLOW_MS;
+      if (t >= 1) continue;
+      const grow = Math.min(1, e / NEEDLE_MS);
+      bonds.forEach((b, i) => {
+        if (gone(b.x, b.y, color) || gone(b.px, b.py, color)) return;
+        const { x, y } = this.seamCenter(b);
+        g.globalAlpha = Math.pow(1 - t, 1.5);
+        f.needles[i].forEach((n, k) => {
+          g.fillStyle = k < 4 ? '#ffffff' : gemStyle(color).light;
+          this.needle(x, y, n.angle, s * n.length * grow, s * n.width);
+        });
+      });
+    }
+    g.restore();
+  }
+
+  /** 根元のすぐ先が一番太く、そこから長く細くとがる結晶の針 */
+  private needle(x: number, y: number, angle: number, length: number, width: number): void {
+    const g = this.g;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const k = length * 0.1;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + cos * k - sin * width, y + sin * k + cos * width);
+    g.lineTo(x + cos * length, y + sin * length);
+    g.lineTo(x + cos * k + sin * width, y + sin * k - cos * width);
+    g.closePath();
+    g.fill();
+  }
+
+  /** 消えるぷよ。白いひびが一気に走り、次の瞬間には砕けてなくなる（破片は onPop が飛ばす） */
+  private drawPopping(color: number, px: number, py: number, p: number, mask: number, k: number): void {
+    const g = this.g;
+    const s = this.s;
+    const cx = px + s / 2;
+    const cy = py + s / 2;
+    if (p >= CRACK) {
+      // 砕けた瞬間の閃光
+      const t = (p - CRACK) / (1 - CRACK);
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      g.globalAlpha = (1 - t) * (1 - t) * 0.7;
+      const flash = g.createRadialGradient(cx, cy, 0, cx, cy, s * 0.75);
+      flash.addColorStop(0, '#ffffff');
+      flash.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = flash;
+      g.fillRect(px - s * 0.25, py - s * 0.25, s * 1.5, s * 1.5);
+      g.restore();
+      return;
+    }
+    const t = p / CRACK;
+    this.drawGem(color, px, py, 1, 1, mask, this.variant(k));
+    g.save();
+    g.translate(cx, cy);
+    g.scale(s, s);
+    g.strokeStyle = '#ffffff';
+    g.globalAlpha = 0.5 + 0.5 * t;
+    g.lineWidth = 0.035;
+    g.lineJoin = 'miter';
+    g.beginPath();
+    for (const piece of this.cracks.get(k) ?? []) {
+      // ひびは割れた点から外へ伸びていく。縁はなぞらず、割れ目だけを描く
+      const crack = piece.length === 3 ? piece : piece.slice(0, 2);
+      crack.forEach(([x, y], i) => (i ? g.lineTo(x * t, y * t) : g.moveTo(x * t, y * t)));
+    }
+    g.stroke();
     g.restore();
   }
 
@@ -391,7 +643,7 @@ export class Renderer {
   }
 
   private drawAnimation(anim: TurnAnimation, now: number): void {
-    const e = now - anim.start;
+    const e = anim.clock.elapsed;
     const tl = anim.turn.timeline;
     if (e < tl.placeEnd) {
       this.drawStatic(anim.before, now);
@@ -516,9 +768,14 @@ export class Renderer {
     const sec = dt / 1000;
     for (const p of this.particles) {
       p.life += sec;
+      if (p.life < 0) continue;
       p.x += p.vx * sec;
       p.y += p.vy * sec;
       if (p.kind === 'shard') p.vy += this.s * 9 * sec;
+      if (p.kind === 'glass') {
+        p.vy += this.s * 20 * sec;
+        p.tumble! += p.vt! * sec;
+      }
       p.vx *= 1 - 1.5 * sec;
       p.rot += p.vr * sec;
     }
@@ -528,7 +785,12 @@ export class Renderer {
   private drawParticles(): void {
     const g = this.g;
     for (const p of this.particles) {
+      if (p.life < 0) continue;
       const a = 1 - p.life / p.maxLife;
+      if (p.shape) {
+        this.drawGlass(p, a);
+        continue;
+      }
       if (p.kind === 'spark') {
         drawSparkle(g, p.x, p.y, p.size * (0.6 + a * 0.6), a);
         continue;
@@ -547,6 +809,25 @@ export class Renderer {
       g.fill();
       g.restore();
     }
+  }
+
+  /** ガラスの破片。数が多いので、座標は自分で計算して描画設定の切り替えを減らす */
+  private drawGlass(p: Particle, a: number): void {
+    const g = this.g;
+    // 薄い板が裏返りながら飛ぶように、横幅を伸び縮みさせる。正面を向いた瞬間だけ光る
+    const face = Math.cos(p.tumble!);
+    const cos = Math.cos(p.rot);
+    const sin = Math.sin(p.rot);
+    g.globalAlpha = Math.min(1, a * 3) * 0.9;
+    g.fillStyle = face > 0.94 && p.life > 0.08 ? '#ffffff' : p.color;
+    g.beginPath();
+    for (const [x, y] of p.shape!) g.lineTo(p.x + x * face * cos - y * sin, p.y + x * face * sin + y * cos);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.65)';
+    g.lineWidth = 1;
+    g.stroke();
+    g.globalAlpha = 1;
   }
 
   private drawPopups(now: number): void {

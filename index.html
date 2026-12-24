@@ -20,6 +20,7 @@
       <main class="stage" id="stage">
         <canvas id="board" aria-label="ゲーム盤面"></canvas>
         <button type="button" class="undo-btn" id="undo" hidden>1手戻す<small>+5秒</small></button>
+        <button type="button" class="undo-btn fast-btn" id="fast" aria-label="連鎖を早送り" hidden>▶▶<small>早送り</small></button>
       </main>
 
       <!-- ボタン方式のタッチ操作（置き方22パターン）。中身は input/pad.ts が作る -->
@@ -122,6 +123,10 @@
             <input id="opt-flick" type="range" min="8" max="64" step="2" />
           </div>
           <div class="field-group">
+            <label class="group-label" for="opt-speed">連鎖の速さ（連鎖中はタイムが止まります） <output id="opt-speed-out"></output></label>
+            <input id="opt-speed" type="range" min="0.5" max="3" step="0.25" />
+          </div>
+          <div class="field-group">
             <label class="group-label" for="opt-volume">効果音 <output id="opt-volume-out"></output></label>
             <input id="opt-volume" type="range" min="0" max="1" step="0.05" />
           </div>
@@ -137,8 +142,16 @@
         <div class="panel wide">
           <h2>ランキング</h2>
           <div class="seg" id="rank-tabs"></div>
+          <div class="seg" id="rank-view">
+            <button type="button" class="seg-btn" data-value="list">トップ10</button>
+            <button type="button" class="seg-btn" data-value="graph">グラフ</button>
+          </div>
+          <div class="seg" id="rank-rule" hidden>
+            <button type="button" class="seg-btn" data-value="now">今の測り方</button>
+            <button type="button" class="seg-btn" data-value="old">以前の記録（連鎖中もタイムが進む）</button>
+          </div>
           <p class="note" id="rank-note" hidden>設定定数がデフォルトと違うため、別枠の記録を表示しています。</p>
-          <div class="table-wrap">
+          <div class="table-wrap" id="rank-list">
             <table class="rank-table">
               <thead>
                 <tr><th>#</th><th>タイム</th><th>シード</th><th>最大連鎖</th><th>手数</th><th>戻し</th><th>日付</th></tr>
@@ -146,6 +159,27 @@
               <tbody id="rank-body"></tbody>
             </table>
           </div>
+          <div class="graph" id="rank-graph" hidden>
+            <div class="seg" id="chart-days">
+              <button type="button" class="seg-btn" data-value="30">1か月</button>
+              <button type="button" class="seg-btn" data-value="365">1年</button>
+              <button type="button" class="seg-btn" data-value="all">全部</button>
+            </div>
+            <p class="chart-text" id="chart-summary"></p>
+            <div id="chart-body">
+              <p class="chart-text legend">
+                <span class="key dot"></span>1回ごとのタイム <span class="key line"></span>自己ベスト（下ほど速い）
+              </p>
+              <canvas id="rank-chart" tabindex="0" role="img" aria-label="タイムの推移のグラフ。左右の矢印キーで1回ずつ選べます"></canvas>
+              <p class="chart-text" id="chart-detail" aria-live="polite"></p>
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" class="btn" id="export-records">記録を書き出す</button>
+            <button type="button" class="btn" id="import-records">記録を読み込む</button>
+            <input type="file" id="import-file" accept=".json,application/json" hidden />
+          </div>
+          <p class="chart-text" id="rank-status" role="status"></p>
           <button type="button" class="btn primary" id="close-ranking">閉じる</button>
         </div>
       </section>

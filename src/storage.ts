@@ -1,5 +1,3 @@
-import { configSignature } from './config';
-
 export type ControlScheme = 'arrow' | 'direct';
 export type SpawnMode = 'reset' | 'keep';
 /** タッチ操作: 片手（タップ列＋フリック）／両手（左で列・右で向き）／ボタン（置き方22パターンのボタン）／スワイプ（左右で列・上下スワイプで設置・左右半分のタップで回転） */
@@ -16,25 +14,13 @@ export interface Options {
   flickThreshold: number;
   /** 両手モード・スワイプ方式で1列動かすのに必要なスワイプ距離（px） */
   columnStep: number;
+  /** 連鎖の速さ（倍率）。連鎖中はタイムが止まるので、記録の有利不利には関係しない */
+  chainSpeed: number;
   /** 効果音の音量 0〜1 */
   sfxVolume: number;
 }
 
-export interface RunRecord {
-  timeMs: number;
-  seed: number;
-  maxChain: number;
-  moves: number;
-  /** 1手戻した回数 */
-  undos?: number;
-  date: string;
-  controlScheme: ControlScheme;
-}
-
 const OPTIONS_KEY = 'dopapuyo.options.v1';
-// 配ぷよの作り方を変えるたびに版を上げ、前の記録とは分けて保存する（v3: チャレンジモード風の配ぷよ）
-const RECORDS_KEY = 'dopapuyo.records.v3';
-const RANK_LIMIT = 10;
 
 export const DEFAULT_OPTIONS: Options = {
   controlScheme: 'arrow',
@@ -43,6 +29,7 @@ export const DEFAULT_OPTIONS: Options = {
   touchScheme: 'single',
   flickThreshold: 24,
   columnStep: 32,
+  chainSpeed: 1,
   sfxVolume: 0.7,
 };
 
@@ -59,7 +46,7 @@ function write(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // 保存できない環境（プライベートモードなど）では記録しない
+    // 保存できない環境（プライベートモードなど）では保存しない
   }
 }
 
@@ -73,56 +60,4 @@ export function loadOptions(): Options {
 
 export function saveOptions(o: Options): void {
   write(OPTIONS_KEY, o);
-}
-
-interface RecordStore {
-  /** key: `${signature}|${target}` → 上位記録 */
-  top: Record<string, RunRecord[]>;
-  /** key: `${signature}|${target}|${seed}` → そのシードの自己ベスト */
-  seedBest: Record<string, RunRecord>;
-}
-
-function loadStore(): RecordStore {
-  const s = read<Partial<RecordStore>>(RECORDS_KEY, {});
-  return { top: s.top ?? {}, seedBest: s.seedBest ?? {} };
-}
-
-const topKey = (target: number) => `${configSignature()}|${target}`;
-const seedKey = (target: number, seed: number) => `${configSignature()}|${target}|${seed}`;
-
-export function getRanking(target: number): RunRecord[] {
-  return loadStore().top[topKey(target)] ?? [];
-}
-
-export function getSeedBest(target: number, seed: number): RunRecord | undefined {
-  return loadStore().seedBest[seedKey(target, seed)];
-}
-
-export interface SubmitResult {
-  /** ランキング内の順位（1始まり）。圏外なら null */
-  rank: number | null;
-  /** 記録前の全体ベスト */
-  prevBest?: RunRecord;
-  /** 記録前のこのシードのベスト */
-  prevSeedBest?: RunRecord;
-}
-
-export function submitRecord(target: number, rec: RunRecord): SubmitResult {
-  const store = loadStore();
-  const tk = topKey(target);
-  const sk = seedKey(target, rec.seed);
-  const list = store.top[tk] ?? [];
-  const prevBest = list[0];
-  const prevSeedBest = store.seedBest[sk];
-
-  const next = [...list, rec].sort((a, b) => a.timeMs - b.timeMs).slice(0, RANK_LIMIT);
-  const idx = next.indexOf(rec);
-  store.top[tk] = next;
-  if (!prevSeedBest || rec.timeMs < prevSeedBest.timeMs) store.seedBest[sk] = rec;
-  write(RECORDS_KEY, store);
-  return { rank: idx >= 0 ? idx + 1 : null, prevBest, prevSeedBest };
-}
-
-export function clearRecords(): void {
-  write(RECORDS_KEY, { top: {}, seedBest: {} });
 }

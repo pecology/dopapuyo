@@ -16,6 +16,9 @@ export const CONFIG = {
   /** 1手戻すときのタイムペナルティ */
   UNDO_PENALTY_MS: 5000,
 
+  /** 早送り中の連鎖の速さ（オプションの「連鎖の速さ」にさらに掛ける倍率） */
+  FAST_FORWARD_RATE: 4,
+
   // ---- ルール ----
   /** 色数（3〜5） */
   COLOR_COUNT: 4,

@@ -3,6 +3,8 @@
  * 色数を増やしても破綻しないよう、6色目以降は既存の色を回転させて使う。
  */
 
+import { OVERHANG, crystalOutline, seeded } from './shapes';
+
 export interface GemStyle {
   name: string;
   light: string;
@@ -118,6 +120,110 @@ export function gemSprite(color: number, size: number): HTMLCanvasElement {
   return c;
 }
 
+/** 結晶の形の種類の数（向きの組み合わせごと） */
+export const CRYSTAL_VARIANTS = 12;
+/** 結晶の絵は、角がはみ出せるようマスより大きく作る（マスの幅に対する倍率） */
+export const CRYSTAL_SCALE = 1 + OVERHANG * 2 + 0.04;
+/** 覚えておく結晶の絵の上限。形の種類が多いので、古いものから捨てる */
+const CRYSTAL_CACHE = 400;
+const crystals = new Map<string, HTMLCanvasElement>();
+
+/**
+ * つながった宝石の1マスぶん。丸い宝石が固まって、いびつな結晶になった姿。
+ * variant で形が変わる。絵は CRYSTAL_SCALE 倍の大きさで、中央がマスにあたる。
+ */
+export function crystalSprite(color: number, mask: number, variant: number, size: number): HTMLCanvasElement {
+  const key = `${color}/${mask}/${variant}@${size}`;
+  const hit = crystals.get(key);
+  if (hit) return hit;
+
+  const c = document.createElement('canvas');
+  c.width = c.height = Math.ceil(size * CRYSTAL_SCALE);
+  const g = c.getContext('2d')!;
+  const st = gemStyle(color);
+  const rand = seeded(variant * 977 + mask * 131 + color * 17 + 1);
+  const { points, seam } = crystalOutline(mask, rand);
+  // 以降はマスの中心が原点、1マスが size の座標で描く
+  g.translate(c.width / 2, c.height / 2);
+  const pts = points.map(([x, y]) => ({ x: x * size, y: y * size }));
+  g.lineJoin = 'miter';
+
+  g.fillStyle = st.mid;
+  g.beginPath();
+  pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+  g.closePath();
+  g.fill();
+  // 中心から外へ向かうカット面。左上ほど明るく、面ごとに明るさをばらつかせて粗い割れ口に見せる
+  const mx = (rand() - 0.5) * size * 0.12;
+  const my = (rand() - 0.5) * size * 0.12;
+  pts.forEach((p, i) => {
+    const q = pts[(i + 1) % pts.length];
+    const a = Math.atan2((p.y + q.y) / 2 - my, (p.x + q.x) / 2 - mx);
+    const lit = Math.max(-1, Math.min(1, Math.cos(a + Math.PI * 0.75) + (rand() - 0.5) * 0.9));
+    g.globalAlpha = lit > 0 ? 0.12 + 0.68 * lit : -0.68 * lit;
+    g.fillStyle = lit > 0 ? st.light : st.dark;
+    g.beginPath();
+    g.moveTo(mx, my);
+    g.lineTo(p.x, p.y);
+    g.lineTo(q.x, q.y);
+    g.closePath();
+    g.fill();
+  });
+  g.globalAlpha = 1;
+  // 稜線
+  g.strokeStyle = 'rgba(255,255,255,0.3)';
+  g.lineWidth = Math.max(1, size * 0.018);
+  g.beginPath();
+  for (const p of pts) {
+    g.moveTo(mx, my);
+    g.lineTo(p.x, p.y);
+  }
+  g.stroke();
+
+  // 中央の面は丸い宝石と同じ角数（形がいびつでも色を見分けられるように）
+  const table = Array.from({ length: st.facets }, (_, i) => {
+    const a = st.turn + (i / st.facets) * Math.PI * 2;
+    const r = size * (0.2 + (rand() - 0.5) * 0.04);
+    return { x: Math.cos(a) * r, y: Math.sin(a) * r };
+  });
+  g.beginPath();
+  table.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+  g.closePath();
+  g.fillStyle = st.mid;
+  g.fill();
+  const tr = size * 0.2;
+  const shine = g.createLinearGradient(-tr, -tr, tr, tr);
+  shine.addColorStop(0, 'rgba(255,255,255,0.72)');
+  shine.addColorStop(1, 'rgba(255,255,255,0.08)');
+  g.fillStyle = shine;
+  g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.6)';
+  g.stroke();
+
+  // 縁取りは外側だけ。暗い縁の内側に、左上を向いた辺だけ細い光を入れて刃のように見せる
+  pts.forEach((p, i) => {
+    if (seam[i]) return;
+    const q = pts[(i + 1) % pts.length];
+    g.strokeStyle = st.dark;
+    g.lineWidth = Math.max(1, size * 0.035);
+    g.beginPath();
+    g.moveTo(p.x, p.y);
+    g.lineTo(q.x, q.y);
+    g.stroke();
+    if (q.y - p.y - (q.x - p.x) >= 0) return;
+    g.strokeStyle = 'rgba(255,255,255,0.75)';
+    g.lineWidth = Math.max(1, size * 0.016);
+    g.beginPath();
+    g.moveTo(p.x * 0.94, p.y * 0.94);
+    g.lineTo(q.x * 0.94, q.y * 0.94);
+    g.stroke();
+  });
+
+  if (crystals.size >= CRYSTAL_CACHE) crystals.delete(crystals.keys().next().value!);
+  crystals.set(key, c);
+  return c;
+}
+
 /** 4方向のきらめき（スパークル） */
 export function drawSparkle(g: CanvasRenderingContext2D, x: number, y: number, size: number, alpha: number): void {
   if (alpha <= 0) return;
@@ -138,4 +244,5 @@ export function drawSparkle(g: CanvasRenderingContext2D, x: number, y: number, s
 
 export function clearGemCache(): void {
   cache.clear();
+  crystals.clear();
 }

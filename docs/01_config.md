@@ -51,23 +51,27 @@
 - `PLACE_FALL_MS_PER_ROW: 5` … 自分で置いたぷよが落ちる速さ。
 - `UNDO_PENALTY_MS: 5000` … 1手戻したときにタイムへ加える5秒。
 
-これらの合計が「1手あたりの待ち時間」になり、タイムに含まれる（`core/game.ts` の `buildTimeline` で計算）。
+これらの合計が「1手あたりの待ち時間」になる（`core/game.ts` の `buildTimeline` で計算）。このうちタイムに含まれるのは置いたぷよが落ちる時間だけで、連鎖が始まってからはタイムが止まる（`core/clock.ts`）。
+- `FAST_FORWARD_RATE: 4` … 連鎖を早送りしている間の倍率。
 
-**L18–29**
+**L18–32**
 
 ```ts
 18 | 
-19 |   // ---- ルール ----
-20 |   /** 色数（3〜5） */
-21 |   COLOR_COUNT: 4,
-22 |   /** 全消しボーナス（次の連鎖の1連鎖目に加算） */
-23 |   ALL_CLEAR_BONUS: 2100,
-24 |   /** シード数（1〜SEED_COUNT） */
-25 |   SEED_COUNT: 65536,
-26 |   /** ネクスト表示数 */
-27 |   NEXT_COUNT: 2,
-28 |   /** 目標点の一覧 */
-29 |   TARGETS: [100_000, 300_000, 500_000, 1_000_000, 10_000_000] as number[],
+19 |   /** 早送り中の連鎖の速さ（オプションの「連鎖の速さ」にさらに掛ける倍率） */
+20 |   FAST_FORWARD_RATE: 4,
+21 | 
+22 |   // ---- ルール ----
+23 |   /** 色数（3〜5） */
+24 |   COLOR_COUNT: 4,
+25 |   /** 全消しボーナス（次の連鎖の1連鎖目に加算） */
+26 |   ALL_CLEAR_BONUS: 2100,
+27 |   /** シード数（1〜SEED_COUNT） */
+28 |   SEED_COUNT: 65536,
+29 |   /** ネクスト表示数 */
+30 |   NEXT_COUNT: 2,
+31 |   /** 目標点の一覧 */
+32 |   TARGETS: [100_000, 300_000, 500_000, 1_000_000, 10_000_000] as number[],
 ```
 
 ゲームルールに関わる値。
@@ -78,26 +82,26 @@
 - `NEXT_COUNT: 2` … ネクストを2手先まで表示。
 - `TARGETS` … メニューに並ぶ目標点。`100_000` の `_` は数字を読みやすくする区切りで、`100000` と同じ意味。末尾の `as number[]` は「数値の配列として扱う」という型の指定（下の `as const` で中身が読み取り専用の固定値として扱われるのを、ここだけ普通の配列に戻している）。
 
-**L30–35**
+**L33–38**
 
 ```ts
-30 | 
-31 |   // ---- 操作 ----
-32 |   /** 矢印キー長押しで連続移動が始まるまでの時間 */
-33 |   DAS_MS: 110,
-34 |   /** 連続移動の間隔（0で壁まで瞬間移動） */
-35 |   ARR_MS: 25,
+33 | 
+34 |   // ---- 操作 ----
+35 |   /** 矢印キー長押しで連続移動が始まるまでの時間 */
+36 |   DAS_MS: 110,
+37 |   /** 連続移動の間隔（0で壁まで瞬間移動） */
+38 |   ARR_MS: 25,
 ```
 
 キーボード長押しの挙動。
 - `DAS_MS: 110` … ←→を押しっぱなしにしたとき、連続移動が始まるまでの待ち時間（DAS = Delayed Auto Shift、落ち物ゲームの用語）。
 - `ARR_MS: 25` … 連続移動が始まった後、1列動くごとの間隔（ARR = Auto Repeat Rate）。0にすると壁まで一瞬で移動する。
 
-**L36–37**
+**L39–40**
 
 ```ts
-36 | } as const;
-37 | 
+39 | } as const;
+40 | 
 ```
 
 `} as const;` でオブジェクトを閉じる。`as const` は TypeScript の機能で、「この値は書き換えない定数」として扱わせる。
@@ -105,67 +109,67 @@
 
 ## ランキング用の「設定の署名」
 
-**L38–48**
+**L41–51**
 
 ```ts
-38 | /** ランキングの公平性に関わる定数だけを取り出した署名 */
-39 | const FAIRNESS_KEYS = [
-40 |   'CHAIN_POP_MS',
-41 |   'CHAIN_FALL_MS_PER_ROW',
-42 |   'CHAIN_GAP_MS',
-43 |   'PLACE_FALL_MS_PER_ROW',
-44 |   'UNDO_PENALTY_MS',
-45 |   'COLOR_COUNT',
-46 |   'ALL_CLEAR_BONUS',
-47 |   'SEED_COUNT',
-48 | ] as const;
+41 | /** ランキングの公平性に関わる定数だけを取り出した署名 */
+42 | const FAIRNESS_KEYS = [
+43 |   'CHAIN_POP_MS',
+44 |   'CHAIN_FALL_MS_PER_ROW',
+45 |   'CHAIN_GAP_MS',
+46 |   'PLACE_FALL_MS_PER_ROW',
+47 |   'UNDO_PENALTY_MS',
+48 |   'COLOR_COUNT',
+49 |   'ALL_CLEAR_BONUS',
+50 |   'SEED_COUNT',
+51 | ] as const;
 ```
 
 `FAIRNESS_KEYS` は「この値が変わるとタイムの比較が不公平になる」設定項目の名前の一覧。
 たとえば落下を遅くすればタイムは悪くなるし、色数を減らせば簡単になる。こういう値を変えたときはランキングを別枠にしたいので、どの項目を見るかをここで決めている。
 DAS/ARR や目標点の一覧はタイムの公平性に関係しないので入れていない。
 
-**L49–50**
+**L52–53**
 
 ```ts
-49 | 
-50 | const DEFAULT_SIGNATURE = '150|8|30|5|5000|4|2100|65536';
+52 | 
+53 | const DEFAULT_SIGNATURE = '150|8|30|5|5000|4|2100|65536';
 ```
 
 デフォルト設定のときに下の関数が作る文字列を、あらかじめ書いておいたもの。
 `FAIRNESS_KEYS` の順番どおりに値を `|` でつないだ形になっている。**CONFIG の初期値を変えたら、ここも合わせて書き換える必要がある**（書き換えないと、デフォルト設定でも「変更あり」として別枠扱いになる）。
 
-**L51–56**
+**L54–59**
 
 ```ts
-51 | 
-52 | /** デフォルト設定なら 'default'、変更されていればその内容を表す文字列 */
-53 | export function configSignature(): string {
-54 |   const sig = FAIRNESS_KEYS.map((k) => String(CONFIG[k])).join('|');
-55 |   return sig === DEFAULT_SIGNATURE ? 'default' : sig;
-56 | }
+54 | 
+55 | /** デフォルト設定なら 'default'、変更されていればその内容を表す文字列 */
+56 | export function configSignature(): string {
+57 |   const sig = FAIRNESS_KEYS.map((k) => String(CONFIG[k])).join('|');
+58 |   return sig === DEFAULT_SIGNATURE ? 'default' : sig;
+59 | }
 ```
 
 `configSignature()` 関数。
-- L54: `FAIRNESS_KEYS.map((k) => String(CONFIG[k]))` で、各項目の値を文字列にした配列を作る。`.join('|')` でそれを `|` でつないで1本の文字列にする。
-- L55: それがデフォルトと同じなら `'default'` を、違えばその文字列自体を返す。三項演算子 `条件 ? A : B` は「条件が真ならA、偽ならB」。
+- L57: `FAIRNESS_KEYS.map((k) => String(CONFIG[k]))` で、各項目の値を文字列にした配列を作る。`.join('|')` でそれを `|` でつないで1本の文字列にする。
+- L58: それがデフォルトと同じなら `'default'` を、違えばその文字列自体を返す。三項演算子 `条件 ? A : B` は「条件が真ならA、偽ならB」。
 
 `storage.ts` がランキングを保存するときに、この戻り値を保存キーの一部に使う。
 
 ## 盤面の寸法
 
-**L57–65**
+**L60–68**
 
 ```ts
-57 | 
-58 | // ---- フィールド寸法（ルール準拠のため固定）----
-59 | export const COLS = 6;
-60 | /** 表示される段数 */
-61 | export const VISIBLE_ROWS = 12;
-62 | /** 保持できる段数（13段目まで）。14段目に入ったぷよは消滅 */
-63 | export const STORED_ROWS = 13;
-64 | /** 窒息判定の列（0始まりで3列目） */
-65 | export const DEATH_COL = 2;
+60 | 
+61 | // ---- フィールド寸法（ルール準拠のため固定）----
+62 | export const COLS = 6;
+63 | /** 表示される段数 */
+64 | export const VISIBLE_ROWS = 12;
+65 | /** 保持できる段数（13段目まで）。14段目に入ったぷよは消滅 */
+66 | export const STORED_ROWS = 13;
+67 | /** 窒息判定の列（0始まりで3列目） */
+68 | export const DEATH_COL = 2;
 ```
 
 ルールで決まっていて変えない値なので、`CONFIG` とは別に1つずつ `export const` している。
